@@ -9,11 +9,12 @@ of idle/waiting Herdr agents (`idle`, `done`, `blocked`) in the top bar.
   never self-updates), rebuilds on source changes, and restores the agent on
   exit.
 - Polling: `herdr.odin` talks directly over Unix domain sockets to
-  `~/.config/herdr/herdr.sock` (default session) and
-  `~/.config/herdr/sessions/*/herdr.sock` (named sessions), respecting
-  `HERDR_CONFIG_PATH`. It sends `{"id":"hw-herdr","method":"agent.list","params":{}}\n`
-  with a 1-second socket timeout and counts `idle`, `done`, and `blocked` as
-  waiting.
+  `~/.local/state/herdr-core/<name>/<name>.sock` (`herdr-core` / Herdr.app,
+  respecting `XDG_STATE_HOME`, JSON-RPC `terminal.list` reading live terminals
+  with an OSC 7501 `status.state`) and legacy `~/.config/herdr/herdr.sock` +
+  `~/.config/herdr/sessions/*/herdr.sock` (`agent.list`, respecting
+  `HERDR_CONFIG_PATH`), with a 1-second socket timeout. It counts `idle`,
+  `done`, and `blocked` as waiting.
 - UI: `ui.odin` owns the `NSStatusBar` status item styled identically to
   `hw_activity_monitor` (`Iosevka` 13pt, `STATUS_TITLE_PADDING = 6`, attributed
   title with pinned length). Displays `—` when no Herdr server is running, or
