@@ -61,24 +61,50 @@ main :: proc() {
 
 run_once :: proc() {
 	devlog.started(devlog.global(), {feature = "cli", operation = "once"})
-	agents := make([dynamic]Herdr_Agent_Entry, 0, 16, context.temp_allocator)
-	snapshot := herdr_poll_all(&agents, context.temp_allocator)
+	snapshot := herdr_poll_all(context.temp_allocator, context.temp_allocator)
+	now_sec := snapshot.polled_unix_sec
 	if snapshot.sessions_running == 0 {
 		fmt.println("No running Herdr sessions")
 	} else {
 		fmt.printf(
-			"%d waiting (%d blocked, %d done, %d idle), %d working, %d unknown across %d session(s)\n",
+			"%d waiting (%d blocked, %d done, %d idle), %d working, %d process(es), %d idle shell(s) across %d session(s)\n",
 			snapshot.waiting_count,
 			snapshot.blocked_count,
 			snapshot.done_count,
 			snapshot.idle_count,
 			snapshot.working_count,
-			snapshot.unknown_count,
+			snapshot.process_count,
+			snapshot.shell_count,
 			snapshot.sessions_running,
 		)
-		for agent in agents {
-			label := agent.name if agent.name != "" else agent.pane_id
-			fmt.printf("  [%s] %s (%s): %s\n", agent.session, label, agent.kind, agent.status)
+		for entry in snapshot.entries {
+			loc := entry_location(entry)
+			switch entry.kind {
+			case .Agent:
+				app := entry.app if entry.app != "" else entry.fg_name
+				dur := format_elapsed_ms(now_sec, entry.status_ms)
+				rss := format_bytes(entry.rss_bytes)
+				fmt.printf("  [agent] %s %s — %s · %s", status_glyph(entry.status), loc, app, entry.status)
+				if dur != "" do fmt.printf(" %s", dur)
+				if rss != "" do fmt.printf(" · %s", rss)
+				if entry.fg_pid > 0 do fmt.printf(" · PID %d", entry.fg_pid)
+				if entry.turn > 0 do fmt.printf(" · turn %d", entry.turn)
+				fmt.println()
+				if entry.message != "" {
+					fmt.printf("          %s\n", truncate_runes(entry.message, 100))
+				}
+			case .Process:
+				cmd := short_command(entry)
+				dur := format_elapsed_sec(now_sec, entry.proc_start_sec)
+				rss := format_bytes(entry.rss_bytes)
+				fmt.printf("  [proc ] ▸ %s — %s", loc, cmd)
+				if dur != "" do fmt.printf(" · %s", dur)
+				if rss != "" do fmt.printf(" · %s", rss)
+				if entry.fg_pid > 0 do fmt.printf(" · PID %d", entry.fg_pid)
+				fmt.println()
+			case .Shell:
+				fmt.printf("  [shell] %s — %s (%s)\n", loc, entry.fg_name, shorten_home(entry.cwd))
+			}
 		}
 	}
 	devlog.succeeded(devlog.global(), {feature = "cli", operation = "once"})
@@ -128,7 +154,7 @@ run_app :: proc(config: Config) {
 poller_worker :: proc(_: ^thread.Thread) {
 	context = devlog.callback_context()
 	for {
-		snapshot := herdr_poll_all(nil, context.temp_allocator)
+		snapshot := herdr_poll_all(context.allocator, context.temp_allocator)
 		ui_post_snapshot(snapshot)
 		free_all(context.temp_allocator)
 		time.sleep(time.Duration(app_state.config.interval_seconds * f64(time.Second)))
@@ -137,7 +163,8 @@ poller_worker :: proc(_: ^thread.Thread) {
 
 run_headless :: proc() {
 	for {
-		_ = herdr_poll_all(nil, context.temp_allocator)
+		snapshot := herdr_poll_all(context.temp_allocator, context.temp_allocator)
+		_ = snapshot
 		free_all(context.temp_allocator)
 		time.sleep(time.Duration(app_state.config.interval_seconds * f64(time.Second)))
 	}

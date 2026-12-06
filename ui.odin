@@ -37,6 +37,8 @@ ui_register_controller :: proc() -> Id {
 		_ = class_addMethod(cls, sel_registerName("statusClicked:"), rawptr(ui_status_clicked_callback), "v@:@")
 		_ = class_addMethod(cls, sel_registerName("checkForUpdates:"), rawptr(menu_check_updates_callback), "v@:@")
 		_ = class_addMethod(cls, sel_registerName("quitApp:"), rawptr(menu_quit_callback), "v@:@")
+		_ = class_addMethod(cls, sel_registerName("copyValue:"), rawptr(menu_copy_value_callback), "v@:@")
+		_ = class_addMethod(cls, sel_registerName("openHerdr:"), rawptr(menu_open_herdr_callback), "v@:@")
 		objc_registerClassPair(cls)
 	}
 	return msg_id0(cls, sel_registerName("new"))
@@ -155,6 +157,8 @@ ui_set_status_title :: proc(text: string) {
 
 ui_post_snapshot :: proc(snapshot: Herdr_Snapshot) {
 	if ui_state.app == nil {
+		s := snapshot
+		herdr_snapshot_destroy(&s)
 		return
 	}
 	boxed := new(Herdr_Snapshot, context.allocator)
@@ -170,6 +174,7 @@ ui_apply_snapshot_c :: proc "c" (raw_snapshot: rawptr) {
 }
 
 ui_apply_snapshot :: proc(snapshot: Herdr_Snapshot) {
+	herdr_snapshot_destroy(&ui_state.snapshot)
 	ui_state.snapshot = snapshot
 	if snapshot.sessions_running == 0 {
 		ui_set_status_title("—")
