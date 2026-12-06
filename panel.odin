@@ -23,57 +23,96 @@ PANEL_MAX_HEIGHT :: f32(560)
 PANEL_FONT_SIZE :: f32(10)
 
 Panel_Metrics :: struct {
-	font_size:     f32,
-	font_header:   f32,
-	font_label:    f32,
-	font_sub:      f32,
-	panel_width:   f32,
-	min_height:    f32,
-	max_height:    f32,
-	header_height: f32,
-	labels_height: f32,
-	section_h:     f32,
-	row_single_h:  f32,
-	row_double_h:  f32,
-	detail_line_h: f32,
-	detail_btn_h:  f32,
-	row_gap:       f32,
-	pad_x:         f32,
-	pad_y:         f32,
-	btn_h:         f32,
-	state_w:       f32,
-	time_w:        f32,
-	mem_w:         f32,
-	cpu_w:         f32,
-	pid_w:         f32,
+	font_size:       f32,
+	font_header:     f32,
+	font_label:      f32,
+	font_sub:        f32,
+	font_settings:   f32,
+	unit:            f32,
+	panel_width:     f32,
+	min_height:      f32,
+	max_height:      f32,
+	header_height:   f32,
+	labels_height:   f32,
+	section_h:       f32,
+	row_single_h:    f32,
+	row_double_h:    f32,
+	detail_line_h:   f32,
+	detail_btn_h:    f32,
+	row_gap:         f32,
+	pad_x:           f32,
+	pad_y:           f32,
+	btn_h:           f32,
+	state_w:         f32,
+	time_w:          f32,
+	mem_w:           f32,
+	cpu_w:           f32,
+	pid_w:           f32,
+	settings_pad_x:  f32,
+	settings_seg_w:  f32,
+	settings_seg_h:  f32,
+	settings_btn_h:  f32,
+	settings_height: f32,
+}
+
+panel_metrics_for :: proc(font_size: f32) -> Panel_Metrics {
+	fs := clamp(font_size, f32(FONT_SIZE_MIN), f32(FONT_SIZE_MAX))
+	u := fs / f32(FONT_SIZE_DEFAULT)
+	header_h := math.round(36 * u)
+	seg_h := math.round(28 * u)
+	btn_h := math.round(26 * u)
+	row_sp := math.round(10 * u)
+	sec_sp := math.round(16 * u)
+	pad_v := math.round(12 * u)
+	settings_h := header_h + pad_v + seg_h + row_sp + btn_h + sec_sp + btn_h + pad_v + max(2, math.round(3 * u))
+
+	return {
+		font_size       = fs,
+		font_header     = max(9, math.round(fs * 1.15)),
+		font_label      = max(8, math.round(fs * 0.90)),
+		font_sub        = max(8.5, math.round(fs * 0.95 * 2) / 2),
+		font_settings   = max(9, math.round(fs * 1.10)),
+		unit            = u,
+		panel_width     = math.round(PANEL_WIDTH * u),
+		min_height      = math.round(PANEL_MIN_HEIGHT * u),
+		max_height      = math.round(PANEL_MAX_HEIGHT * u),
+		header_height   = header_h,
+		labels_height   = math.round(20 * u),
+		section_h       = math.round(20 * u),
+		row_single_h    = math.round(22 * u),
+		row_double_h    = math.round(30 * u),
+		detail_line_h   = math.round(15 * u),
+		detail_btn_h    = math.round(22 * u),
+		row_gap         = max(5, math.round(8 * u)),
+		pad_x           = max(6, math.round(8 * u)),
+		pad_y           = max(4, math.round(6 * u)),
+		btn_h           = math.round(24 * u),
+		state_w         = math.round(66 * u),
+		time_w          = math.round(52 * u),
+		mem_w           = math.round(54 * u),
+		cpu_w           = math.round(52 * u),
+		pid_w           = math.round(48 * u),
+		settings_pad_x  = math.round(14 * u),
+		settings_seg_w  = math.round(210 * u),
+		settings_seg_h  = seg_h,
+		settings_btn_h  = btn_h,
+		settings_height = settings_h,
+	}
+}
+
+panel_font_size :: proc() -> f32 {
+	raw := app_state.config.font_size
+	if settings.open {
+		raw = settings.draft.font_size
+	}
+	if raw <= 0 {
+		return f32(FONT_SIZE_DEFAULT)
+	}
+	return f32(clamp(raw, FONT_SIZE_MIN, FONT_SIZE_MAX))
 }
 
 panel_metrics :: proc() -> Panel_Metrics {
-	return {
-		font_size     = PANEL_FONT_SIZE,
-		font_header   = 11.5,
-		font_label    = 9.0,
-		font_sub      = 9.5,
-		panel_width   = PANEL_WIDTH,
-		min_height    = PANEL_MIN_HEIGHT,
-		max_height    = PANEL_MAX_HEIGHT,
-		header_height = 36,
-		labels_height = 20,
-		section_h     = 20,
-		row_single_h  = 22,
-		row_double_h  = 30,
-		detail_line_h = 15,
-		detail_btn_h  = 22,
-		row_gap       = 8,
-		pad_x         = 8,
-		pad_y         = 6,
-		btn_h         = 24,
-		state_w       = 66,
-		time_w        = 52,
-		mem_w         = 54,
-		cpu_w         = 52,
-		pid_w         = 48,
-	}
+	return panel_metrics_for(panel_font_size())
 }
 
 Panel_Control_Id :: enum u64 {
@@ -81,6 +120,7 @@ Panel_Control_Id :: enum u64 {
 	Open_Herdr,
 	Copy_All,
 	Dock,
+	Settings,
 	Toggle_Shells,
 	List_Viewport,
 	List_Scroll_H,
@@ -89,6 +129,15 @@ Panel_Control_Id :: enum u64 {
 	Detail_Copy_Dir,
 	Detail_Copy_Cmd,
 	Detail_Copy_Pid,
+	Settings_Theme_Group,
+	Settings_Theme_System,
+	Settings_Theme_Light,
+	Settings_Theme_Dark,
+	Settings_Font_Down,
+	Settings_Font_Reset,
+	Settings_Font_Up,
+	Settings_Cancel,
+	Settings_Save,
 	Row_Base = 1000,
 }
 
@@ -175,7 +224,7 @@ panel_setup_renderer :: proc(layer: ^QC.MetalLayer, device: ^MTL.Device, queue: 
 	panel.queue = queue
 	panel.width = m.panel_width
 	panel.height = m.min_height
-	panel.scene.theme = panel_theme_for(panel_system_is_dark())
+	panel.scene.theme = panel_theme_for(panel_is_dark(), m.font_size)
 	panel.scroll = hw_interface.scroll_area_init()
 
 	if !hw_interface.renderer_init(&panel.renderer, device, .BGRA8Unorm, UI_METALLIB) {
@@ -188,13 +237,19 @@ panel_setup_renderer :: proc(layer: ^QC.MetalLayer, device: ^MTL.Device, queue: 
 
 panel_sync_size :: proc(force := false) {
 	m := panel_metrics()
-	needed := panel_popover_height(ui_state.snapshot, panel.show_shells, m)
+	needed_h := m.settings_height if settings.open else panel_popover_height(ui_state.snapshot, panel.show_shells, m)
 	if !force && panel_window.visible {
-		if needed <= panel.height + 0.5 && needed >= panel.height - 0.5 {
+		if abs(m.panel_width - panel.width) < 0.5 && abs(needed_h - panel.height) < 0.5 {
 			return
 		}
 	}
-	panel_set_size(m.panel_width, needed)
+	panel_set_size(m.panel_width, needed_h)
+}
+
+panel_settings_resized :: proc() {
+	m := panel_metrics()
+	panel_set_size(m.panel_width, m.settings_height)
+	panel_draw()
 }
 
 panel_content_changed :: proc() {
@@ -261,6 +316,9 @@ panel_point_in_header_drag_area :: proc(point: hw_interface.Point) -> bool {
 }
 
 panel_handle_scroll :: proc(point, delta: hw_interface.Point) {
+	if settings.open {
+		return
+	}
 	viewport_clip := hw_interface.Rect{0, 0, panel.width, panel.height}
 	_ = hw_interface.scroll_area_wheel(&panel.scroll, viewport_clip, point, delta)
 	panel_mark_dirty()
@@ -271,7 +329,7 @@ panel_handle_neo_event :: proc(event: hw_interface.Event, window_blurred := fals
 		return
 	}
 	now := panel_now_s()
-	if event.kind == .Key_Down {
+	if event.kind == .Key_Down && !settings.open {
 		if hw_interface.scroll_area_key(&panel.scene, &panel.scroll, LIST_SCROLL_IDS, event.key) {
 			panel_mark_dirty()
 			return
@@ -288,6 +346,9 @@ panel_handle_neo_event :: proc(event: hw_interface.Event, window_blurred := fals
 }
 
 panel_activate_control :: proc(id: hw_interface.Id) {
+	if settings_activate(id) {
+		return
+	}
 	raw := u64(id)
 	if raw >= u64(Panel_Control_Id.Row_Base) {
 		idx := int(raw - u64(Panel_Control_Id.Row_Base))
@@ -304,6 +365,8 @@ panel_activate_control :: proc(id: hw_interface.Id) {
 		darwin_copy_to_clipboard(snapshot_diagnostics_text(ui_state.snapshot, now_sec))
 	case .Dock:
 		panel_toggle_docked()
+	case .Settings:
+		settings_open()
 	case .Toggle_Shells:
 		panel.show_shells = !panel.show_shells
 		panel_content_changed()
@@ -445,7 +508,7 @@ panel_draw :: proc() {
 
 	now_s := panel_now_s()
 	now_unix := time.to_unix_seconds(time.now())
-	panel_compose_scene(&panel.scene, {panel.width, panel.height}, ui_state.snapshot, panel_system_is_dark(), now_s, now_unix)
+	panel_compose_scene(&panel.scene, {panel.width, panel.height}, ui_state.snapshot, panel_is_dark(), now_s, now_unix, panel_font_size())
 
 	command_buffer := panel.queue->commandBuffer()
 	if command_buffer == nil {
@@ -477,9 +540,29 @@ panel_draw :: proc() {
 	}
 }
 
-panel_theme_for :: proc(dark: bool) -> hw_interface.Theme {
-	theme_fs := PANEL_FONT_SIZE * (hw_interface.DEFAULT_FONT_SIZE / hw_interface.SWISS_FONT_BODY)
+panel_theme_for :: proc(dark: bool, font_size: f32 = f32(FONT_SIZE_DEFAULT)) -> hw_interface.Theme {
+	fs := clamp(font_size, f32(FONT_SIZE_MIN), f32(FONT_SIZE_MAX))
+	theme_fs := fs * (hw_interface.DEFAULT_FONT_SIZE / hw_interface.SWISS_FONT_BODY)
 	return hw_interface.theme_with_font_size(hw_interface.swiss_theme(dark), theme_fs)
+}
+
+panel_theme :: proc() -> Theme {
+	if settings.open {
+		return settings.draft.theme
+	}
+	return app_state.config.theme
+}
+
+panel_is_dark :: proc() -> bool {
+	switch panel_theme() {
+	case .Light:
+		return false
+	case .Dark:
+		return true
+	case .System:
+		return panel_system_is_dark()
+	}
+	return panel_system_is_dark()
 }
 
 panel_theme_is_dark :: proc(t: hw_interface.Theme) -> bool {
@@ -550,9 +633,10 @@ panel_compose_scene :: proc(
 	dark: bool,
 	now_s: f64,
 	now_unix: i64,
+	font_size: f32 = f32(FONT_SIZE_DEFAULT),
 ) {
-	m := panel_metrics()
-	scene.theme = panel_theme_for(dark)
+	m := panel_metrics_for(font_size)
+	scene.theme = panel_theme_for(dark, m.font_size)
 	t := scene.theme
 	hw_interface.begin_frame(scene, size, {0, 0, 0, 0}, animation_time_s = now_s)
 
@@ -560,7 +644,13 @@ panel_compose_scene :: proc(
 	card := hw_interface.Rect{0, 0, max(1, size.x), max(1, size.y)}
 	hw_interface.panel(scene, card, t.canvas, raised = false)
 
-	panel_draw_header_bar(scene, card, snapshot, m)
+	if settings.open {
+		panel_draw_settings_view(scene, card, m)
+		_ = hw_interface.end_frame(scene)
+		return
+	}
+
+	panel_draw_header_bar(scene, card, snapshot_summary_text(snapshot), snapshot, show_controls = true, m = m)
 
 	labels_y := card.y + m.header_height + 4
 	list_bounds := hw_interface.Rect{
@@ -600,7 +690,7 @@ panel_compose_scene :: proc(
 	_ = hw_interface.end_frame(scene)
 }
 
-panel_draw_header_bar :: proc(scene: ^hw_interface.Scene, card: hw_interface.Rect, snapshot: Herdr_Snapshot, m: Panel_Metrics) {
+panel_draw_header_bar :: proc(scene: ^hw_interface.Scene, card: hw_interface.Rect, title: string, snapshot: Herdr_Snapshot, show_controls: bool, m: Panel_Metrics) {
 	t := scene.theme
 	border := hw_interface.theme_border(t)
 	bar := hw_interface.Rect{card.x + border, card.y + border, max(1, card.w - border * 2), max(1, m.header_height - border - 1)}
@@ -611,39 +701,131 @@ panel_draw_header_bar :: proc(scene: ^hw_interface.Scene, card: hw_interface.Rec
 
 	btn_h := m.btn_h
 	btn_y := bar.y + (bar.h - btn_h) / 2
-	gap := f32(5)
+	gap := max(4, math.round(5 * m.unit))
 	right := bar.x + bar.w - m.pad_x
 
-	dock_w := f32(56)
-	right -= dock_w
-	dock_label := "Docked" if panel_docked else "Dock"
-	dock_fill := t.inverted_fill if panel_docked else t.paper
-	panel_button(scene, hw_interface.Id(Panel_Control_Id.Dock), {right, btn_y, dock_w, btn_h}, dock_label, dock_fill, m.font_size, accent_bar = panel_docked)
-	right -= gap
-
-	if snapshot.shell_count > 0 {
-		shells_label := fmt.tprintf("Shells %d", snapshot.shell_count)
-		shells_w := f32(66)
-		right -= shells_w
-		shells_fill := t.inverted_fill if panel.show_shells else t.paper
-		panel_button(scene, hw_interface.Id(Panel_Control_Id.Toggle_Shells), {right, btn_y, shells_w, btn_h}, shells_label, shells_fill, m.font_size, accent_bar = panel.show_shells)
+	if show_controls {
+		settings_w := math.round(62 * m.unit)
+		right -= settings_w
+		panel_button(scene, hw_interface.Id(Panel_Control_Id.Settings), {right, btn_y, settings_w, btn_h}, "Settings", t.paper, m.font_size)
 		right -= gap
-	}
 
-	copy_w := f32(46)
-	right -= copy_w
-	panel_button(scene, hw_interface.Id(Panel_Control_Id.Copy_All), {right, btn_y, copy_w, btn_h}, "Copy", t.paper, m.font_size)
-	right -= gap
-
-	if snapshot.sessions_running > 0 {
-		open_w := f32(54)
-		right -= open_w
-		panel_button(scene, hw_interface.Id(Panel_Control_Id.Open_Herdr), {right, btn_y, open_w, btn_h}, "Herdr", t.paper, m.font_size)
+		dock_w := math.round(56 * m.unit)
+		right -= dock_w
+		dock_label := "Docked" if panel_docked else "Dock"
+		dock_fill := t.inverted_fill if panel_docked else t.paper
+		panel_button(scene, hw_interface.Id(Panel_Control_Id.Dock), {right, btn_y, dock_w, btn_h}, dock_label, dock_fill, m.font_size, accent_bar = panel_docked)
 		right -= gap
+
+		if snapshot.shell_count > 0 {
+			shells_label := fmt.tprintf("Shells %d", snapshot.shell_count)
+			shells_w := math.round(66 * m.unit)
+			right -= shells_w
+			shells_fill := t.inverted_fill if panel.show_shells else t.paper
+			panel_button(scene, hw_interface.Id(Panel_Control_Id.Toggle_Shells), {right, btn_y, shells_w, btn_h}, shells_label, shells_fill, m.font_size, accent_bar = panel.show_shells)
+			right -= gap
+		}
+
+		copy_w := math.round(46 * m.unit)
+		right -= copy_w
+		panel_button(scene, hw_interface.Id(Panel_Control_Id.Copy_All), {right, btn_y, copy_w, btn_h}, "Copy", t.paper, m.font_size)
+		right -= gap
+
+		if snapshot.sessions_running > 0 {
+			open_w := math.round(54 * m.unit)
+			right -= open_w
+			panel_button(scene, hw_interface.Id(Panel_Control_Id.Open_Herdr), {right, btn_y, open_w, btn_h}, "Herdr", t.paper, m.font_size)
+			right -= gap
+		}
 	}
 
 	title_rect := hw_interface.Rect{bar.x + m.pad_x, bar.y, max(60, right - (bar.x + m.pad_x)), bar.h}
-	hw_interface.label(scene, title_rect, snapshot_summary_text(snapshot), m.font_header, t.ink, .Bold, .Left, fit = true)
+	hw_interface.label(scene, title_rect, title, m.font_header, t.ink, .Bold, .Left, fit = true)
+}
+
+panel_draw_settings_view :: proc(scene: ^hw_interface.Scene, card: hw_interface.Rect, m: Panel_Metrics) {
+	t := scene.theme
+	empty_snapshot: Herdr_Snapshot
+	panel_draw_header_bar(scene, card, "Settings", empty_snapshot, show_controls = false, m = m)
+
+	x := card.x + m.settings_pad_x
+	w := max(1, card.w - m.settings_pad_x * 2)
+	row_sp := math.round(10 * m.unit)
+	pad_v := math.round(12 * m.unit)
+	y := card.y + m.header_height + pad_v
+
+	// Theme segmented control (System | Light | Dark)
+	hw_interface.label(scene, {x, y, w - m.settings_seg_w - 10, m.settings_seg_h}, "Theme", m.font_settings, t.ink, .Semibold, .Left)
+	theme_options := [3]hw_interface.Segment{
+		{id = hw_interface.Id(Panel_Control_Id.Settings_Theme_System), title = "System"},
+		{id = hw_interface.Id(Panel_Control_Id.Settings_Theme_Light), title = "Light"},
+		{id = hw_interface.Id(Panel_Control_Id.Settings_Theme_Dark), title = "Dark"},
+	}
+	selected_theme_id := hw_interface.Id(Panel_Control_Id.Settings_Theme_System)
+	switch settings.draft.theme {
+	case .System: selected_theme_id = hw_interface.Id(Panel_Control_Id.Settings_Theme_System)
+	case .Light:  selected_theme_id = hw_interface.Id(Panel_Control_Id.Settings_Theme_Light)
+	case .Dark:   selected_theme_id = hw_interface.Id(Panel_Control_Id.Settings_Theme_Dark)
+	}
+	hw_interface.segmented(
+		scene,
+		hw_interface.Id(Panel_Control_Id.Settings_Theme_Group),
+		{x + w - m.settings_seg_w, y, m.settings_seg_w, m.settings_seg_h},
+		theme_options[:],
+		selected_theme_id,
+		motion = &settings.theme_motion,
+		config = {title = "Theme"},
+	)
+	y += m.settings_seg_h + row_sp
+
+	// Font size control (− | 10 pt | +)
+	step_w := math.round(28 * m.unit)
+	val_w := math.round(62 * m.unit)
+	step_gap := max(4, math.round(5 * m.unit))
+	font_total_w := step_w * 2 + val_w + step_gap * 2
+	font_x := x + w - font_total_w
+	hw_interface.label(scene, {x, y, w - font_total_w - 10, m.settings_btn_h}, "Font size", m.font_settings, t.ink, .Semibold, .Left)
+	panel_button(
+		scene,
+		hw_interface.Id(Panel_Control_Id.Settings_Font_Down),
+		{font_x, y, step_w, m.settings_btn_h},
+		"−",
+		t.paper,
+		m.font_settings,
+		disabled = m.font_size <= f32(FONT_SIZE_MIN) + 0.01,
+	)
+	panel_button(
+		scene,
+		hw_interface.Id(Panel_Control_Id.Settings_Font_Reset),
+		{font_x + step_w + step_gap, y, val_w, m.settings_btn_h},
+		fmt.tprintf("%.0f pt", math.round(f64(m.font_size))),
+		t.paper,
+		m.font_settings,
+	)
+	panel_button(
+		scene,
+		hw_interface.Id(Panel_Control_Id.Settings_Font_Up),
+		{font_x + step_w + val_w + step_gap * 2, y, step_w, m.settings_btn_h},
+		"+",
+		t.paper,
+		m.font_settings,
+		disabled = m.font_size >= f32(FONT_SIZE_MAX) - 0.01,
+	)
+
+	// Footer: hairline divider + status message + Cancel / Save buttons
+	save_w := math.round(70 * m.unit)
+	cancel_w := math.round(70 * m.unit)
+	btn_y := card.y + card.h - m.settings_btn_h - pad_v
+	hw_interface.swiss_rule_hairline(scene, x, btn_y - math.round(6 * m.unit), w, panel_rule_color(t))
+	save_rect := hw_interface.Rect{x + w - save_w, btn_y, save_w, m.settings_btn_h}
+	cancel_rect := hw_interface.Rect{save_rect.x - cancel_w - 8, btn_y, cancel_w, m.settings_btn_h}
+	msg_rect := hw_interface.Rect{x, btn_y, max(40, cancel_rect.x - x - 10), m.settings_btn_h}
+	if settings.message != "" {
+		msg_color := t.invalid if settings.message_is_error else t.muted
+		hw_interface.label(scene, msg_rect, settings.message, m.font_size, msg_color, .Semibold, .Left, fit = true)
+	}
+	panel_button(scene, hw_interface.Id(Panel_Control_Id.Settings_Cancel), cancel_rect, "Cancel", t.paper, m.font_settings)
+	panel_button(scene, hw_interface.Id(Panel_Control_Id.Settings_Save), save_rect, "Save", t.accent, m.font_settings)
 }
 
 panel_draw_section_header :: proc(scene: ^hw_interface.Scene, rect: hw_interface.Rect, title: string, m: Panel_Metrics) {
@@ -823,8 +1005,8 @@ panel_draw_entry_row :: proc(
 	_, _ = hw_interface.button_face(scene, row_id, head_rect, entry_location(entry), fill, stationary = true, clamp_swiss_width = false, toolbar = true)
 	hw_interface.rounded_rect(scene, head_rect, fill)
 
-	line1_y := head_rect.y if entry.kind == .Shell else head_rect.y + 2
-	line1_h := m.row_single_h if entry.kind == .Shell else f32(14)
+	line1_y := head_rect.y if entry.kind == .Shell else head_rect.y + math.round(2 * m.unit)
+	line1_h := m.row_single_h if entry.kind == .Shell else math.round(14 * m.unit)
 	line1_inner := hw_interface.Rect{head_rect.x + 8, line1_y, max(1, head_rect.w - 16), line1_h}
 	cols := panel_compute_columns(line1_inner, m)
 
@@ -881,7 +1063,7 @@ panel_draw_entry_row :: proc(
 	// Second compact line for Agents and Running Processes: OSC 7501 status message or cwd/command,
 	// strictly constrained to cols.name.w so it never overlaps the TIME column.
 	if entry.kind != .Shell {
-		sub_rect := hw_interface.Rect{cols.name.x, head_rect.y + 15, cols.name.w, 12}
+		sub_rect := hw_interface.Rect{cols.name.x, head_rect.y + math.round(15 * m.unit), cols.name.w, math.round(12 * m.unit)}
 		sub_text := ""
 		sub_weight := hw_interface.Weight.Regular
 		if entry.kind == .Agent && entry.message != "" {
@@ -1009,7 +1191,7 @@ panel_draw_detail_drawer :: proc(
 
 // === Section: Offscreen PNG Capture ===
 
-panel_render_offscreen_png :: proc(out_path: string, dark: bool, expand_first := false) -> bool {
+panel_render_offscreen_png :: proc(out_path: string, dark: bool, expand_first := false, show_settings := false) -> bool {
 	devlog.started(devlog.global(), {feature = "offscreen", operation = "render"})
 	device := MTL.CreateSystemDefaultDevice()
 	if device == nil {
@@ -1025,7 +1207,16 @@ panel_render_offscreen_png :: proc(out_path: string, dark: bool, expand_first :=
 	snapshot := herdr_poll_all(context.allocator, context.temp_allocator)
 	defer herdr_snapshot_destroy(&snapshot)
 
-	if expand_first && len(snapshot.entries) > 0 {
+	if show_settings {
+		settings.open = true
+		settings.draft = app_state.config
+		settings.draft.theme = .Dark if dark else .Light
+	}
+	defer {
+		settings.open = false
+	}
+
+	if expand_first && !show_settings && len(snapshot.entries) > 0 {
 		panel.selected_key = panel_entry_key(snapshot.entries[0], context.allocator)
 	}
 	defer {
@@ -1035,7 +1226,7 @@ panel_render_offscreen_png :: proc(out_path: string, dark: bool, expand_first :=
 
 	m := panel_metrics()
 	width := m.panel_width
-	height := panel_popover_height(snapshot, panel.show_shells, m)
+	height := m.settings_height if show_settings else panel_popover_height(snapshot, panel.show_shells, m)
 	scale := f32(2.0)
 	px_w := uint(math.round(f64(width * scale)))
 	px_h := uint(math.round(f64(height * scale)))
@@ -1062,7 +1253,7 @@ panel_render_offscreen_png :: proc(out_path: string, dark: bool, expand_first :=
 	defer free(scene)
 	panel.scroll = hw_interface.scroll_area_init()
 	now_unix := snapshot.polled_unix_sec
-	panel_compose_scene(scene, {width, height}, snapshot, dark, 1.0, now_unix)
+	panel_compose_scene(scene, {width, height}, snapshot, dark, 1.0, now_unix, m.font_size)
 
 	cmd := queue->commandBuffer()
 	pass := MTL.RenderPassDescriptor.renderPassDescriptor()

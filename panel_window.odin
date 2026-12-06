@@ -221,6 +221,7 @@ panel_make_controller :: proc() -> ^NS.Object {
 	if !panel_add_method(class, "panelFrame:", rawptr(panel_frame_callback), "v@:@") ||
 	   !panel_add_method(class, "togglePanel:", rawptr(panel_toggle_callback), "v@:@") ||
 	   !panel_add_method(class, "toggleDocked:", rawptr(panel_toggle_docked_callback), "v@:@") ||
+	   !panel_add_method(class, "openSettings:", rawptr(panel_open_settings_callback), "v@:@") ||
 	   !panel_add_method(class, "openHerdr:", rawptr(menu_open_herdr_callback), "v@:@") ||
 	   !panel_add_method(class, "checkForUpdates:", rawptr(menu_check_updates_callback), "v@:@") ||
 	   !panel_add_method(class, "quitApp:", rawptr(menu_quit_callback), "v@:@") {
@@ -331,6 +332,9 @@ panel_window_hide :: proc() {
 	panel_window.visible = false
 	macos.display_link_set_paused(&panel_window.display_link, true)
 	msg_void_id(panel_window.window, sel_registerName("orderOut:"), nil)
+	if settings.open {
+		settings_close()
+	}
 }
 
 panel_window_wake_display_link :: proc() {
@@ -490,6 +494,9 @@ panel_map_neo_key :: proc(key_code: u16, shifted: bool) -> hw_interface.Key {
 
 panel_key_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
 	context = devlog.callback_context()
+	if settings_key(event) {
+		return
+	}
 	modifiers := event->modifierFlags()
 	key_code := event->keyCode()
 	if key_code == NSEVENT_KEY_ESCAPE {

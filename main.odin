@@ -31,6 +31,7 @@ main :: proc() {
 	offscreen_path := ""
 	offscreen_dark := true
 	offscreen_expand := false
+	offscreen_settings := false
 	config_path_override := ""
 	for argument in os.args[1:] {
 		switch {
@@ -47,10 +48,12 @@ main :: proc() {
 			offscreen_dark = true
 		case argument == "--expand":
 			offscreen_expand = true
+		case argument == "--settings":
+			offscreen_settings = true
 		case strings.has_prefix(argument, "--config="):
 			config_path_override = argument[len("--config="):]
 		case:
-			fmt.eprintln("usage: hw_herdr [--once] [--version] [--config=PATH] [--offscreen=PATH [--light|--dark] [--expand]]")
+			fmt.eprintln("usage: hw_herdr [--once] [--version] [--config=PATH] [--offscreen=PATH [--light|--dark] [--expand] [--settings]]")
 			os.exit(2)
 		}
 	}
@@ -62,9 +65,10 @@ main :: proc() {
 	}
 	config_load(&config, path)
 	config_validate(&config)
+	app_state.config = config
 
 	if offscreen_path != "" {
-		if !panel_render_offscreen_png(offscreen_path, offscreen_dark, offscreen_expand) {
+		if !panel_render_offscreen_png(offscreen_path, offscreen_dark, offscreen_expand, offscreen_settings) {
 			os.exit(1)
 		}
 		return

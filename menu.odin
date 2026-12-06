@@ -50,6 +50,15 @@ status_menu_build :: proc() -> Id {
 	msg_void_id(dock_item, sel_registerName("setTarget:"), rawptr(panel_window.controller))
 	status_menu_dock_item = dock_item
 
+	settings_item := msg_id_id_id(
+		menu,
+		sel_registerName("addItemWithTitle:action:keyEquivalent:"),
+		nsstring("Open Settings"),
+		sel_registerName("openSettings:"),
+		nsstring(""),
+	)
+	msg_void_id(settings_item, sel_registerName("setTarget:"), rawptr(panel_window.controller))
+
 	open_item := msg_id_id_id(
 		menu,
 		sel_registerName("addItemWithTitle:action:keyEquivalent:"),
@@ -98,6 +107,16 @@ panel_toggle_docked_callback :: proc "c" (self: Id, cmd: Sel, sender: Id) {
 	context = devlog.callback_context()
 	panel_toggle_docked()
 	if panel_docked && !panel_window.visible {
+		panel_window_show()
+	}
+}
+
+panel_open_settings_callback :: proc "c" (self: Id, cmd: Sel, sender: Id) {
+	context = devlog.callback_context()
+	settings_open()
+	if panel_window.visible {
+		panel_mark_dirty()
+	} else {
 		panel_window_show()
 	}
 }
