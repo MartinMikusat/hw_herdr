@@ -1010,32 +1010,44 @@ panel_draw_entry_row :: proc(
 	line1_inner := hw_interface.Rect{head_rect.x + 8, line1_y, max(1, head_rect.w - 16), line1_h}
 	cols := panel_compute_columns(line1_inner, m)
 
-	hw_interface.label(scene, cols.state, status_lbl, m.font_label, badge_color, .Bold, .Left, tracking = 0.06)
+	state_color := t.ink if entry.kind == .Agent else t.muted
+	hw_interface.label(scene, cols.state, status_lbl, m.font_label, state_color, .Bold, .Left, tracking = 0.06)
 
 	loc := entry_location(entry)
-	title_str := ""
+	suffix := ""
 	switch entry.kind {
 	case .Agent:
 		app := entry.app if entry.app != "" else entry.fg_name
 		b := strings.builder_make(context.temp_allocator)
-		strings.write_string(&b, loc)
 		if app != "" {
 			fmt.sbprintf(&b, "  ·  %s", app)
 		}
 		if entry.turn > 0 {
 			fmt.sbprintf(&b, "  ·  turn %d", entry.turn)
 		}
-		title_str = strings.to_string(b)
+		suffix = strings.to_string(b)
 	case .Process:
-		title_str = fmt.tprintf("%s  —  %s", loc, short_command(entry))
+		suffix = fmt.tprintf("  —  %s", short_command(entry))
 	case .Shell:
 		shell := entry.fg_name if entry.fg_name != "" else "shell"
-		title_str = fmt.tprintf("%s  ·  %s  ·  %s", loc, shell, shorten_home(entry.cwd))
+		suffix = fmt.tprintf("  ·  %s  ·  %s", shell, shorten_home(entry.cwd))
 	}
 	title_weight := hw_interface.Weight.Bold if entry.kind != .Shell else .Regular
-	title_color := t.ink if entry.kind != .Shell else t.muted
-	title_fitted := panel_elide_to_width(scene, title_str, m.font_size, title_weight, cols.name.w - 2)
-	hw_interface.label(scene, cols.name, title_fitted, m.font_size, title_color, title_weight, .Left)
+	space_color := badge_color if has_bar else (t.ink if entry.kind != .Shell else t.muted)
+	suffix_color := t.ink if entry.kind != .Shell else t.muted
+
+	loc_fitted := panel_elide_to_width(scene, loc, m.font_size, title_weight, cols.name.w - 2)
+	hw_interface.label(scene, cols.name, loc_fitted, m.font_size, space_color, title_weight, .Left)
+	if suffix != "" {
+		measure_size := hw_interface.swiss_font_size(t, m.font_size) if hw_interface.is_swiss(t) else m.font_size
+		loc_w := hw_interface.label_advance(scene, loc_fitted, measure_size, title_weight).? or_else 0
+		rem_w := cols.name.w - loc_w - 2
+		if rem_w > 12 {
+			suffix_rect := hw_interface.Rect{cols.name.x + loc_w, cols.name.y, rem_w, cols.name.h}
+			suffix_fitted := panel_elide_to_width(scene, suffix, m.font_size, title_weight, rem_w)
+			hw_interface.label(scene, suffix_rect, suffix_fitted, m.font_size, suffix_color, title_weight, .Left)
+		}
+	}
 
 	time_str := ""
 	switch entry.kind {
