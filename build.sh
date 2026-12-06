@@ -3,8 +3,15 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$ROOT/../odin_libraries/scripts/odin-collections.sh"
+UI_METAL=$(odin_collection_file hw_interface ui.metal)
 BUILD="$ROOT/build"
 mkdir -p "$BUILD"
+# Embed the precompiled hw_interface shader library (shaders.odin).
+if [ ! -s "$BUILD/ui.metallib" ] || [ "$UI_METAL" -nt "$BUILD/ui.metallib" ]; then
+  xcrun -sdk macosx metal -c "$UI_METAL" -o "$BUILD/ui.air"
+  xcrun -sdk macosx metallib "$BUILD/ui.air" -o "$BUILD/ui.metallib"
+  rm -f "$BUILD/ui.air"
+fi
 cd "$BUILD"
 
 MODE=${1:-release}
@@ -27,8 +34,8 @@ esac
 
 # shellcheck disable=SC2086
 hw-odin build "$ROOT" $FLAGS \
-  $(odin_collection_flags native_update devlog) \
-  -extra-linker-flags:"-framework AppKit -framework Foundation -framework ServiceManagement" \
+  $(odin_collection_flags hw_interface ui_framework native_update devlog) \
+  -extra-linker-flags:"-framework AppKit -framework Foundation -framework ServiceManagement -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics" \
   -out:"$BUILD/hw_herdr"
 echo "[hw_herdr] built $BUILD/hw_herdr ($MODE)"
 if [ "$MODE" = "release" ]; then

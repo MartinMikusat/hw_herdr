@@ -19,10 +19,14 @@ of idle/waiting Herdr agents (`idle`, `done`, `blocked`) in the top bar.
 - UI: `ui.odin` owns the `NSStatusBar` status item styled identically to
   `hw_activity_monitor` (`Iosevka` 13pt, `STATUS_TITLE_PADDING = 6`, attributed
   title with pinned length). Displays `—` when no Herdr server is running, or
-  the integer waiting count when at least one session is active. Clicking opens
-  the AppKit `NSMenu` in `menu.odin` with the live status breakdown, per-agent
-  and per-process rows with hover detail submenus and clipboard/open actions,
-  an `Idle Shells` submenu, version, `Check for Updates`, and `Quit hw_herdr`.
+  the integer waiting count when at least one session is active. Left-click
+  toggles the `hw_interface` Swiss Grid Metal popover (`panel.odin`,
+  `panel_window.odin`, `shaders.odin`), which renders live agents, running
+  foreground processes, expandable inline detail drawers, optional idle shells,
+  and docked mode following macOS Light/Dark appearance. Right-click opens the
+  minimal AppKit `NSMenu` in `menu.odin` (`Docked Mode`, `Open Herdr`, version,
+  `Check for Updates`, `Quit hw_herdr`). `--offscreen=PATH [--light|--dark] [--expand]`
+  renders the live panel to a 2x Retina PNG for visual verification.
 - `login_item.odin` registers the app with `SMAppService` at startup (config key
   `launch_at_login`, default on) only when running inside `hw_herdr.app` and
   not started by launchd (`XPC_SERVICE_NAME`).

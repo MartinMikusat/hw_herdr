@@ -1,5 +1,5 @@
-// Role: Minimal Objective-C runtime and GCD dispatch glue for the menu bar UI and login item.
-// Wiring: Used by ui.odin, menu.odin, and login_item.odin; mirrors hw_activity_monitor/darwin.odin.
+// Role: Minimal Objective-C runtime, GCD dispatch, clipboard, and libproc process-stats glue for macOS.
+// Wiring: Used by ui.odin, panel.odin, panel_window.odin, menu.odin, herdr.odin, and login_item.odin; mirrors hw_activity_monitor/darwin.odin.
 
 package hw_herdr
 
@@ -56,10 +56,10 @@ Proc_Task_Info :: struct {
 
 // Verified against macOS <sys/proc_info.h> on arm64 (sizeof = 136).
 Proc_Bsd_Info :: struct {
-	_pad0:           [16]u8,
-	pbi_ppid:        u32,
-	_pad1:           [100]u8,
-	pbi_start_tvsec: u64,
+	_pad0:            [16]u8,
+	pbi_ppid:         u32,
+	_pad1:            [100]u8,
+	pbi_start_tvsec:  u64,
 	pbi_start_tvusec: u64,
 }
 #assert(size_of(Proc_Bsd_Info) == 136)
@@ -107,17 +107,23 @@ Dispatch_Queue_Storage :: struct {
 	_opaque: u8,
 }
 
+Point :: struct {
+	x, y: f64,
+}
+
 Size :: struct {
 	width, height: f64,
 }
 
+Rect :: struct {
+	origin: Point,
+	size:   Size,
+}
+
 foreign import objc "system:objc"
 foreign objc {
-	objc_getClass          :: proc "c" (name: cstring) -> Id ---
-	sel_registerName       :: proc "c" (name: cstring) -> Sel ---
-	objc_allocateClassPair :: proc "c" (superclass: Id, name: cstring, extra: uint) -> Id ---
-	objc_registerClassPair :: proc "c" (cls: Id) ---
-	class_addMethod        :: proc "c" (cls: Id, name: Sel, imp: rawptr, types: cstring) -> bool ---
+	objc_getClass    :: proc "c" (name: cstring) -> Id ---
+	sel_registerName :: proc "c" (name: cstring) -> Sel ---
 }
 
 objc_send_address: rawptr
@@ -189,6 +195,31 @@ msg_size_0 :: proc(receiver: Id, selector: Sel) -> Size {
 	return send(receiver, selector)
 }
 
+msg_point_0 :: proc(receiver: Id, selector: Sel) -> Point {
+	send := cast(proc "c" (Id, Sel) -> Point)objc_send_address
+	return send(receiver, selector)
+}
+
+msg_void_point :: proc(receiver: Id, selector: Sel, value: Point) {
+	send := cast(proc "c" (Id, Sel, Point))objc_send_address
+	send(receiver, selector, value)
+}
+
+msg_rect_0 :: proc(receiver: Id, selector: Sel) -> Rect {
+	send := cast(proc "c" (Id, Sel) -> Rect)objc_send_address
+	return send(receiver, selector)
+}
+
+msg_rect_rect :: proc(receiver: Id, selector: Sel, value: Rect) -> Rect {
+	send := cast(proc "c" (Id, Sel, Rect) -> Rect)objc_send_address
+	return send(receiver, selector, value)
+}
+
+msg_rect_rect_id :: proc(receiver: Id, selector: Sel, value: Rect, view: Id) -> Rect {
+	send := cast(proc "c" (Id, Sel, Rect, Id) -> Rect)objc_send_address
+	return send(receiver, selector, value, view)
+}
+
 msg_void_i :: proc(receiver: Id, selector: Sel, value: int) {
 	send := cast(proc "c" (Id, Sel, int))objc_send_address
 	send(receiver, selector, value)
@@ -214,8 +245,17 @@ msg_bool_rawptr :: proc(receiver: Id, selector: Sel, argument: rawptr) -> bool {
 	return send(receiver, selector, argument)
 }
 
+msg_bool_id2 :: proc(receiver: Id, selector: Sel, a, b: Id) -> bool {
+	send := cast(proc "c" (Id, Sel, Id, Id) -> bool)objc_send_address
+	return send(receiver, selector, a, b)
+}
+
+msg_cstring0 :: proc(receiver: Id, selector: Sel) -> cstring {
+	send := cast(proc "c" (Id, Sel) -> cstring)objc_send_address
+	return send(receiver, selector)
+}
+
 NSFontAttributeName_symbol: ^Id
-NSForegroundColorAttributeName_symbol: ^Id
 NSPasteboardTypeString_symbol: ^Id
 appkit_handle: dynlib.Library
 
@@ -244,16 +284,6 @@ nsfont_attribute_name :: proc() -> Id {
 	return NSFontAttributeName_symbol^
 }
 
-nsforeground_color_attribute_name :: proc() -> Id {
-	if NSForegroundColorAttributeName_symbol == nil {
-		NSForegroundColorAttributeName_symbol = darwin_appkit_symbol("NSForegroundColorAttributeName")
-	}
-	if NSForegroundColorAttributeName_symbol == nil {
-		return nil
-	}
-	return NSForegroundColorAttributeName_symbol^
-}
-
 nspasteboard_type_string :: proc() -> Id {
 	if NSPasteboardTypeString_symbol == nil {
 		NSPasteboardTypeString_symbol = darwin_appkit_symbol("NSPasteboardTypeString")
@@ -262,21 +292,6 @@ nspasteboard_type_string :: proc() -> Id {
 		return nil
 	}
 	return NSPasteboardTypeString_symbol^
-}
-
-msg_id_id :: proc(receiver: Id, selector: Sel, a: Id) -> Id {
-	send := cast(proc "c" (Id, Sel, Id) -> Id)objc_send_address
-	return send(receiver, selector, a)
-}
-
-msg_bool_id2 :: proc(receiver: Id, selector: Sel, a, b: Id) -> bool {
-	send := cast(proc "c" (Id, Sel, Id, Id) -> bool)objc_send_address
-	return send(receiver, selector, a, b)
-}
-
-msg_cstring0 :: proc(receiver: Id, selector: Sel) -> cstring {
-	send := cast(proc "c" (Id, Sel) -> cstring)objc_send_address
-	return send(receiver, selector)
 }
 
 nsstring :: proc(value: string) -> Id {
@@ -313,64 +328,4 @@ darwin_copy_to_clipboard :: proc(text: string) {
 		pb_type = nsstring("public.utf8-plain-text")
 	}
 	_ = msg_bool_id2(pb, sel_registerName("setString:forType:"), nsstring(text), pb_type)
-}
-
-// darwin_attributed_two_line builds an NSMutableAttributedString for an NSMenuItem:
-// primary line in native 13pt menu font (adapts to highlight/theme automatically),
-// optional secondary line in 11pt menu font with secondaryLabelColor.
-darwin_attributed_two_line :: proc(primary: string, secondary: string) -> Id {
-	font_key := nsfont_attribute_name()
-	color_key := nsforeground_color_attribute_name()
-	if font_key == nil {
-		return nil
-	}
-	primary_font := msg_id_f64(objc_getClass("NSFont"), sel_registerName("menuFontOfSize:"), 13.0)
-	if primary_font == nil {
-		return nil
-	}
-	primary_attrs := msg_id_id2(
-		objc_getClass("NSDictionary"),
-		sel_registerName("dictionaryWithObject:forKey:"),
-		primary_font,
-		font_key,
-	)
-	mut_alloc := msg_id0(objc_getClass("NSMutableAttributedString"), sel_registerName("alloc"))
-	result := msg_id_id2(
-		mut_alloc,
-		sel_registerName("initWithString:attributes:"),
-		nsstring(primary),
-		primary_attrs,
-	)
-	if result == nil || len(secondary) == 0 {
-		return result
-	}
-
-	secondary_font := msg_id_f64(objc_getClass("NSFont"), sel_registerName("menuFontOfSize:"), 11.0)
-	secondary_color := msg_id0(objc_getClass("NSColor"), sel_registerName("secondaryLabelColor"))
-	secondary_attrs := msg_id0(objc_getClass("NSMutableDictionary"), sel_registerName("dictionary"))
-	if secondary_attrs != nil {
-		if secondary_font != nil {
-			msg_void_id_id_id_or_2 :: proc(dict, val, key: Id) {
-				send := cast(proc "c" (Id, Sel, Id, Id))objc_send_address
-				send(dict, sel_registerName("setObject:forKey:"), val, key)
-			}
-			msg_void_id_id_id_or_2(secondary_attrs, secondary_font, font_key)
-			if color_key != nil && secondary_color != nil {
-				msg_void_id_id_id_or_2(secondary_attrs, secondary_color, color_key)
-			}
-		}
-	}
-
-	line2_text := strings.concatenate({"\n", secondary}, context.temp_allocator)
-	line2_alloc := msg_id0(objc_getClass("NSAttributedString"), sel_registerName("alloc"))
-	line2 := msg_id_id2(
-		line2_alloc,
-		sel_registerName("initWithString:attributes:"),
-		nsstring(line2_text),
-		secondary_attrs,
-	)
-	if line2 != nil {
-		msg_void_id(result, sel_registerName("appendAttributedString:"), line2)
-	}
-	return result
 }

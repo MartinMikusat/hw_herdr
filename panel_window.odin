@@ -1,0 +1,551 @@
+// Role: Borderless non-activating NSPanel hosting a bare CAMetalLayer, input routing, docked mode, and display-link clock.
+// Wiring: Mirrors hw_activity_monitor/panel_window.odin; drives panel.odin (hw_interface Swiss Grid) and delegates right-clicks to menu.odin.
+
+package hw_herdr
+
+import "base:intrinsics"
+import "core:fmt"
+import NS "core:sys/darwin/Foundation"
+import objc "core:sys/darwin/ObjectiveC"
+import AK "vendor:darwin/AppKit"
+import MTL "vendor:darwin/Metal"
+import QC "vendor:darwin/QuartzCore"
+import devlog "devlog:."
+import "hw_interface:."
+import macos "ui_framework:macos"
+
+PANEL_WINDOW_LEVEL_FLOATING :: 3
+PANEL_WINDOW_LEVEL_STATUS :: 25
+PANEL_ANCHOR_GAP :: f64(6)
+PANEL_SCREEN_MARGIN :: f64(8)
+PANEL_SCROLL_SETTLE_SECONDS :: f64(0.35)
+NSEVENT_KEY_ESCAPE :: u16(53)
+
+panel_ns :: proc(x, y, width, height: f64) -> NS.Rect {
+	return {{NS.Float(x), NS.Float(y)}, {NS.Float(width), NS.Float(height)}}
+}
+
+panel_docked: bool
+
+Panel_Window :: struct {
+	window:                ^AK.Panel,
+	view:                  ^AK.View,
+	controller:            ^NS.Object,
+	display_link:          macos.Display_Link,
+	visible:               bool,
+	last_time:             f64,
+	has_time:              bool,
+	scroll_until:          f64,
+	pointer:               hw_interface.Point,
+	pointer_valid:         bool,
+	pointer_down:          bool,
+	docked_position_valid: bool,
+	docked_origin:         Point,
+	dragging_window:       bool,
+	drag_start_mouse:      Point,
+	drag_start_origin:     Point,
+}
+
+panel_window: Panel_Window
+
+panel_add_method :: proc(class: objc.Class, name: cstring, imp: rawptr, types: cstring) -> bool {
+	return bool(objc.class_addMethod(class, objc.sel_registerName(name), auto_cast imp, types))
+}
+
+panel_now_s :: proc() -> f64 {
+	ts := macos.display_link_timestamp(&panel_window.display_link)
+	if ts > 0 {
+		return ts
+	}
+	return 1.0
+}
+
+panel_apply_docked_window_style :: proc() {
+	window := panel_window.window
+	if window == nil {
+		return
+	}
+	msg_void_bool(window, sel_registerName("setHidesOnDeactivate:"), false)
+	if panel_docked {
+		msg_void_i(window, sel_registerName("setLevel:"), PANEL_WINDOW_LEVEL_FLOATING)
+		msg_void_i(
+			window,
+			sel_registerName("setCollectionBehavior:"),
+			int(AK.WindowCollectionBehavior{.CanJoinAllSpaces, .FullScreenAuxiliary}),
+		)
+	} else {
+		msg_void_i(window, sel_registerName("setLevel:"), PANEL_WINDOW_LEVEL_STATUS)
+		msg_void_i(
+			window,
+			sel_registerName("setCollectionBehavior:"),
+			int(AK.WindowCollectionBehavior{.Transient, .FullScreenAuxiliary}),
+		)
+	}
+}
+
+panel_set_docked :: proc(docked: bool) {
+	if panel_docked == docked {
+		return
+	}
+	panel_docked = docked
+	panel_window.dragging_window = false
+	if !docked {
+		panel_window.docked_position_valid = false
+	} else if panel_window.window != nil {
+		frame := panel_window.window->frame()
+		panel_window.docked_origin = {f64(frame.origin.x), f64(frame.origin.y)}
+		panel_window.docked_position_valid = true
+	}
+	panel_apply_docked_window_style()
+	if !docked && panel_window.visible {
+		panel_window_position()
+	}
+	panel_mark_dirty()
+}
+
+panel_toggle_docked :: proc() {
+	panel_set_docked(!panel_docked)
+}
+
+panel_window_init :: proc() -> bool {
+	device := MTL.CreateSystemDefaultDevice()
+	if device == nil {
+		fmt.eprintln("[hw_herdr] no Metal device")
+		return false
+	}
+	queue := device->newCommandQueue()
+	if queue == nil {
+		fmt.eprintln("[hw_herdr] no Metal command queue")
+		return false
+	}
+
+	controller := panel_make_controller()
+	if controller == nil {
+		return false
+	}
+	panel_window.controller = controller
+
+	view_class := objc.objc_allocateClassPair(intrinsics.objc_find_class("NSView"), "HwHerdrPanelView", 0)
+	if view_class == nil {
+		return false
+	}
+	if !panel_add_method(view_class, "acceptsFirstResponder", rawptr(panel_accepts_first_responder), "B@:") ||
+	   !panel_add_method(view_class, "acceptsFirstMouse:", rawptr(panel_accepts_first_mouse), "B@:@") ||
+	   !panel_add_method(view_class, "scrollWheel:", rawptr(panel_scroll_callback), "v@:@") ||
+	   !panel_add_method(view_class, "keyDown:", rawptr(panel_key_callback), "v@:@") ||
+	   !panel_add_method(view_class, "keyUp:", rawptr(panel_key_up_callback), "v@:@") ||
+	   !panel_add_method(view_class, "mouseDown:", rawptr(panel_mouse_down_callback), "v@:@") ||
+	   !panel_add_method(view_class, "mouseUp:", rawptr(panel_mouse_up_callback), "v@:@") ||
+	   !panel_add_method(view_class, "mouseDragged:", rawptr(panel_mouse_dragged_callback), "v@:@") ||
+	   !panel_add_method(view_class, "mouseMoved:", rawptr(panel_mouse_moved_callback), "v@:@") {
+		return false
+	}
+	objc.objc_registerClassPair(view_class)
+
+	window_class := objc.objc_allocateClassPair(intrinsics.objc_find_class("NSPanel"), "HwHerdrPanel", 0)
+	if window_class == nil {
+		return false
+	}
+	if !panel_add_method(window_class, "canBecomeKeyWindow", rawptr(panel_can_become_key), "B@:") {
+		return false
+	}
+	objc.objc_registerClassPair(window_class)
+
+	style := AK.WindowStyleMask{.NonactivatingPanel}
+	frame := NS.Rect{{0, 0}, {NS.Float(PANEL_WIDTH), NS.Float(PANEL_MIN_HEIGHT)}}
+	window := (^AK.Panel)(objc.class_createInstance(window_class, 0))
+	window = (^AK.Panel)(window->initWithContentRect(frame, style, .Buffered, false))
+	if window == nil {
+		fmt.eprintln("[hw_herdr] could not create panel window")
+		return false
+	}
+	panel_window.window = window
+	panel.window = window
+
+	msg_void_bool(window, sel_registerName("setOpaque:"), false)
+	msg_void_bool(window, sel_registerName("setAcceptsMouseMovedEvents:"), true)
+	msg_void_id(window, sel_registerName("setBackgroundColor:"), msg_id0(objc_getClass("NSColor"), sel_registerName("clearColor")))
+	msg_void_bool(window, sel_registerName("setHasShadow:"), false)
+	msg_void_bool(window, sel_registerName("setMovable:"), false)
+	msg_void_bool(window, sel_registerName("setReleasedWhenClosed:"), false)
+	// NSWindowAnimationBehaviorNone: appear and disappear immediately.
+	msg_void_i(window, sel_registerName("setAnimationBehavior:"), 2)
+	panel_apply_docked_window_style()
+
+	view := (^AK.View)(objc.class_createInstance(view_class, 0))
+	if view == nil {
+		return false
+	}
+	view = view->initWithFrame({{0, 0}, frame.size})
+	if view == nil {
+		return false
+	}
+	panel_window.view = view
+	panel.view = view
+	window->setContentView(view)
+	view->setWantsLayer(true)
+
+	layer := QC.MetalLayer.layer()
+	if layer == nil {
+		return false
+	}
+	layer->setDevice(device)
+	layer->setPixelFormat(.BGRA8Unorm)
+	layer->setFramebufferOnly(true)
+	msg_void_bool(layer, sel_registerName("setOpaque:"), false)
+	view->setLayer(layer)
+
+	if !panel_setup_renderer(layer, device, queue) {
+		return false
+	}
+
+	delegate := panel_make_delegate()
+	if delegate == nil {
+		return false
+	}
+	window->setDelegate((^AK.WindowDelegate)(delegate))
+
+	if !macos.display_link_start(&panel_window.display_link, rawptr(view), rawptr(controller), "panelFrame:") {
+		fmt.eprintln("[hw_herdr] display link did not start")
+		return false
+	}
+	macos.display_link_set_paused(&panel_window.display_link, true)
+	return true
+}
+
+panel_make_controller :: proc() -> ^NS.Object {
+	class := objc.objc_allocateClassPair(intrinsics.objc_find_class("NSObject"), "HwHerdrPanelController", 0)
+	if class == nil {
+		return nil
+	}
+	if !panel_add_method(class, "panelFrame:", rawptr(panel_frame_callback), "v@:@") ||
+	   !panel_add_method(class, "togglePanel:", rawptr(panel_toggle_callback), "v@:@") ||
+	   !panel_add_method(class, "toggleDocked:", rawptr(panel_toggle_docked_callback), "v@:@") ||
+	   !panel_add_method(class, "openHerdr:", rawptr(menu_open_herdr_callback), "v@:@") ||
+	   !panel_add_method(class, "checkForUpdates:", rawptr(menu_check_updates_callback), "v@:@") ||
+	   !panel_add_method(class, "quitApp:", rawptr(menu_quit_callback), "v@:@") {
+		return nil
+	}
+	objc.objc_registerClassPair(class)
+	return (^NS.Object)(objc.class_createInstance(class, 0))
+}
+
+panel_make_delegate :: proc() -> ^NS.Object {
+	class := objc.objc_allocateClassPair(intrinsics.objc_find_class("NSObject"), "HwHerdrPanelDelegate", 0)
+	if class == nil {
+		return nil
+	}
+	if !panel_add_method(class, "windowDidResignKey:", rawptr(panel_window_did_resign_key), "v@:@") {
+		return nil
+	}
+	objc.objc_registerClassPair(class)
+	return (^NS.Object)(objc.class_createInstance(class, 0))
+}
+
+panel_window_set_frame :: proc(width, height: f32) {
+	window := panel_window.window
+	if window == nil {
+		return
+	}
+	panel_window_position()
+	frame := window->frame()
+	frame = panel_ns(
+		f64(frame.origin.x),
+		f64(frame.origin.y),
+		f64(width),
+		f64(height),
+	)
+	window->setFrame(frame, true)
+	panel_sync_layer(width, height)
+}
+
+panel_window_position :: proc() {
+	window := panel_window.window
+	if window == nil {
+		return
+	}
+	screen := AK.Screen.mainScreen()
+	visible := screen != nil ? screen->visibleFrame() : panel_ns(0, 0, 1440, 900)
+
+	visible_min_x := f64(visible.origin.x)
+	visible_min_y := f64(visible.origin.y)
+	visible_max_x := visible_min_x + f64(visible.size.width)
+	visible_max_y := visible_min_y + f64(visible.size.height)
+
+	width := f64(panel.width)
+	height := f64(panel.height)
+	if panel_docked && panel_window.docked_position_valid {
+		x := clamp(panel_window.docked_origin.x, visible_min_x + PANEL_SCREEN_MARGIN, max(visible_min_x + PANEL_SCREEN_MARGIN, visible_max_x - width - PANEL_SCREEN_MARGIN))
+		y := clamp(panel_window.docked_origin.y, visible_min_y + PANEL_SCREEN_MARGIN, max(visible_min_y + PANEL_SCREEN_MARGIN, visible_max_y - height - PANEL_SCREEN_MARGIN))
+		panel_window.docked_origin = {x, y}
+		window->setFrame(panel_ns(x, y, width, height), false)
+		panel_sync_layer(panel.width, panel.height)
+		return
+	}
+	button_rect := ui_status_button_screen_rect()
+	center_x := f64(button_rect.origin.x) + f64(button_rect.size.width) / 2
+	x := center_x - width / 2
+	x = min(max(x, visible_min_x + PANEL_SCREEN_MARGIN), visible_max_x - width - PANEL_SCREEN_MARGIN)
+	y := f64(button_rect.origin.y) - PANEL_ANCHOR_GAP - height
+	if y < visible_min_y {
+		y = f64(button_rect.origin.y + button_rect.size.height) + PANEL_ANCHOR_GAP
+	}
+	window->setFrame(panel_ns(x, y, width, height), false)
+	panel_sync_layer(panel.width, panel.height)
+}
+
+panel_window_toggle :: proc() {
+	if panel_window.visible {
+		panel_window_hide()
+		return
+	}
+	panel_window_show()
+}
+
+panel_window_show :: proc() {
+	window := panel_window.window
+	if window == nil {
+		return
+	}
+	panel_apply_docked_window_style()
+	panel_sync_size(force = true)
+	panel_window_position()
+	panel_window.visible = true
+	panel_window.has_time = false
+	panel_draw()
+	msg_void0(window, sel_registerName("makeKeyAndOrderFront:"))
+	panel_draw()
+	if panel_window.view != nil {
+		_ = window->makeFirstResponder((^AK.Responder)(panel_window.view))
+	}
+}
+
+panel_window_hide :: proc() {
+	if !panel_window.visible {
+		return
+	}
+	panel_window.pointer_valid = false
+	panel_window.pointer_down = false
+	panel_window.dragging_window = false
+	panel_window.has_time = false
+	panel_window.visible = false
+	macos.display_link_set_paused(&panel_window.display_link, true)
+	msg_void_id(panel_window.window, sel_registerName("orderOut:"), nil)
+}
+
+panel_window_wake_display_link :: proc() {
+	if !panel_window.visible {
+		return
+	}
+	macos.display_link_set_paused(&panel_window.display_link, false)
+}
+
+panel_window_begin_scrolling :: proc() {
+	panel_window.scroll_until = panel_now_s() + PANEL_SCROLL_SETTLE_SECONDS
+	panel_window_wake_display_link()
+}
+
+panel_tick :: proc(timestamp: f64) {
+	panel_window.last_time = timestamp
+	panel_window.has_time = true
+
+	panel_draw()
+
+	if !hw_interface.animations_active(&panel.scene) && timestamp >= panel_window.scroll_until {
+		macos.display_link_set_paused(&panel_window.display_link, true)
+	}
+}
+
+panel_frame_callback :: proc "c" (self: NS.id, cmd: NS.SEL, timer: NS.id) {
+	context = devlog.callback_context()
+	panel_tick(panel_now_s())
+}
+
+panel_toggle_callback :: proc "c" (self: NS.id, cmd: NS.SEL, sender: NS.id) {
+	context = devlog.callback_context()
+	app := msg_id0(objc_getClass("NSApplication"), sel_registerName("sharedApplication"))
+	event := app == nil ? nil : msg_id0(app, sel_registerName("currentEvent"))
+	if event != nil {
+		event_type := AK.Event_type((^AK.Event)(event))
+		if event_type == .RightMouseUp || event_type == .RightMouseDown {
+			status_menu_show(sender, event)
+			free_all(context.temp_allocator)
+			return
+		}
+	}
+	panel_window_toggle()
+	free_all(context.temp_allocator)
+}
+
+panel_event_point :: proc(event: ^AK.Event) -> (hw_interface.Point, bool) {
+	view := panel_window.view
+	if view == nil {
+		return {}, false
+	}
+	in_window := event->locationInWindow()
+	in_view := view->convertPoint_fromView(in_window, nil)
+	return {f32(in_view.x), panel.height - f32(in_view.y)}, true
+}
+
+panel_scroll_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
+	context = devlog.callback_context()
+	point, ok := panel_event_point(event)
+	if !ok {
+		return
+	}
+	delta_x := event->scrollingDeltaX()
+	delta_y := event->scrollingDeltaY()
+	panel_handle_scroll(point, {-f32(delta_x), -f32(delta_y)})
+	panel_window_begin_scrolling()
+}
+
+panel_mouse_down_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
+	context = devlog.callback_context()
+	point, ok := panel_event_point(event)
+	if !ok {
+		return
+	}
+	panel_window.pointer = point
+	panel_window.pointer_valid = true
+	panel_window.pointer_down = true
+	if panel_docked && panel_point_in_header_drag_area(point) {
+		panel_window.dragging_window = true
+		panel_window.drag_start_mouse = msg_point_0(objc_getClass("NSEvent"), sel_registerName("mouseLocation"))
+		frame := panel_window.window->frame()
+		panel_window.drag_start_origin = {f64(frame.origin.x), f64(frame.origin.y)}
+		return
+	}
+	panel_handle_neo_event({kind = .Pointer_Down, point = point, pointer_kind = .Mouse})
+}
+
+panel_mouse_up_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
+	context = devlog.callback_context()
+	point, ok := panel_event_point(event)
+	if !ok {
+		return
+	}
+	panel_window.pointer = point
+	panel_window.pointer_valid = true
+	panel_window.pointer_down = false
+	if panel_window.dragging_window {
+		panel_window.dragging_window = false
+		return
+	}
+	panel_handle_neo_event({kind = .Pointer_Up, point = point, pointer_kind = .Mouse})
+}
+
+panel_mouse_dragged_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
+	context = devlog.callback_context()
+	if panel_window.dragging_window && panel_window.window != nil {
+		mouse := msg_point_0(objc_getClass("NSEvent"), sel_registerName("mouseLocation"))
+		origin := Point{
+			panel_window.drag_start_origin.x + (mouse.x - panel_window.drag_start_mouse.x),
+			panel_window.drag_start_origin.y + (mouse.y - panel_window.drag_start_mouse.y),
+		}
+		panel_window.docked_origin = origin
+		panel_window.docked_position_valid = true
+		msg_void_point(panel_window.window, sel_registerName("setFrameOrigin:"), origin)
+		return
+	}
+	point, ok := panel_event_point(event)
+	if !ok {
+		return
+	}
+	panel_window.pointer = point
+	panel_window.pointer_valid = true
+	panel_window.pointer_down = true
+	panel_handle_neo_event({kind = .Move, point = point, pointer_kind = .Mouse})
+}
+
+panel_mouse_moved_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
+	context = devlog.callback_context()
+	point, ok := panel_event_point(event)
+	if !ok {
+		return
+	}
+	panel_window.pointer = point
+	panel_window.pointer_valid = true
+	panel_handle_neo_event({kind = .Move, point = point, pointer_kind = .Mouse})
+}
+
+panel_map_neo_key :: proc(key_code: u16, shifted: bool) -> hw_interface.Key {
+	switch key_code {
+	case 48: return .Backtab if shifted else .Tab
+	case 49: return .Space
+	case 36: return .Return
+	case 53: return .Escape
+	case 123: return .Left
+	case 124: return .Right
+	case 126: return .Up
+	case 125: return .Down
+	case 115: return .Home
+	case 119: return .End
+	case 116: return .Shift_Page_Up if shifted else .Page_Up
+	case 121: return .Shift_Page_Down if shifted else .Page_Down
+	case 51: return .Backspace
+	case 117: return .Delete
+	}
+	return .None
+}
+
+panel_key_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
+	context = devlog.callback_context()
+	modifiers := event->modifierFlags()
+	key_code := event->keyCode()
+	if key_code == NSEVENT_KEY_ESCAPE {
+		if !panel_docked {
+			panel_window_hide()
+		}
+		return
+	}
+	neo_key := panel_map_neo_key(key_code, .Shift in modifiers)
+	if neo_key != .None {
+		panel_handle_neo_event({
+			kind               = .Key_Down,
+			key                = neo_key,
+			shifted            = .Shift in modifiers,
+			optioned           = .Option in modifiers,
+			command_or_control = (.Command in modifiers) || (.Control in modifiers),
+		})
+	}
+}
+
+panel_key_up_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
+	context = devlog.callback_context()
+	modifiers := event->modifierFlags()
+	neo_key := panel_map_neo_key(event->keyCode(), .Shift in modifiers)
+	if neo_key != .None {
+		panel_handle_neo_event({
+			kind               = .Key_Up,
+			key                = neo_key,
+			shifted            = .Shift in modifiers,
+			optioned           = .Option in modifiers,
+			command_or_control = (.Command in modifiers) || (.Control in modifiers),
+		})
+	}
+}
+
+panel_accepts_first_responder :: proc "c" (self: NS.id, cmd: NS.SEL) -> bool {
+	return true
+}
+
+panel_accepts_first_mouse :: proc "c" (self: NS.id, cmd: NS.SEL, event: NS.id) -> bool {
+	return true
+}
+
+panel_can_become_key :: proc "c" (self: NS.id, cmd: NS.SEL) -> bool {
+	return true
+}
+
+panel_window_did_resign_key :: proc "c" (self: NS.id, cmd: NS.SEL, notification: NS.id) {
+	context = devlog.callback_context()
+	if panel_window.visible && !panel_docked {
+		panel_window_hide()
+		return
+	}
+	if panel_window.visible {
+		panel_window.pointer_down = false
+		panel_window.dragging_window = false
+		panel_handle_neo_event({kind = .Cancel}, window_blurred = true)
+	}
+}

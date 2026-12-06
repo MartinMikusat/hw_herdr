@@ -1,5 +1,5 @@
-// Role: macOS menu bar status item styled identically to hw_activity_monitor (Iosevka 13pt, pinned width).
-// Wiring: Initialized and run by main.odin; receives Herdr_Snapshot updates from poller_worker via GCD main queue; opens menu.odin on click.
+// Role: macOS menu bar status item styled identically to hw_activity_monitor (Iosevka 13pt, pinned width) and snapshot bridge to the hw_interface panel.
+// Wiring: Initialized and run by main.odin; left-click toggles panel_window.odin (panel.odin), right-click opens menu.odin.
 
 package hw_herdr
 
@@ -16,40 +16,14 @@ NSEVENT_MASK_LEFT_MOUSE_UP :: u64(1 << 2)
 NSEVENT_MASK_RIGHT_MOUSE_UP :: u64(1 << 4)
 
 Ui_State :: struct {
-	app:        Id,
+	app:         Id,
 	status_item: Id,
-	button:     Id,
-	controller: Id,
-	snapshot:   Herdr_Snapshot,
+	button:      Id,
+	snapshot:    Herdr_Snapshot,
 }
 
 ui_state: Ui_State
 ui_snapshot_applied: bool
-
-ui_register_controller :: proc() -> Id {
-	cls := objc_getClass("HwHerdrController")
-	if cls == nil {
-		super := objc_getClass("NSObject")
-		cls = objc_allocateClassPair(super, "HwHerdrController", 0)
-		if cls == nil {
-			return nil
-		}
-		_ = class_addMethod(cls, sel_registerName("statusClicked:"), rawptr(ui_status_clicked_callback), "v@:@")
-		_ = class_addMethod(cls, sel_registerName("checkForUpdates:"), rawptr(menu_check_updates_callback), "v@:@")
-		_ = class_addMethod(cls, sel_registerName("quitApp:"), rawptr(menu_quit_callback), "v@:@")
-		_ = class_addMethod(cls, sel_registerName("copyValue:"), rawptr(menu_copy_value_callback), "v@:@")
-		_ = class_addMethod(cls, sel_registerName("openHerdr:"), rawptr(menu_open_herdr_callback), "v@:@")
-		objc_registerClassPair(cls)
-	}
-	return msg_id0(cls, sel_registerName("new"))
-}
-
-ui_status_clicked_callback :: proc "c" (self: Id, cmd: Sel, sender: Id) {
-	context = devlog.callback_context()
-	event := msg_id0(ui_state.app, sel_registerName("currentEvent"))
-	status_menu_show(ui_state.button, event)
-	free_all(context.temp_allocator)
-}
 
 ui_start :: proc() -> bool {
 	if !darwin_objc_init() {
@@ -62,11 +36,9 @@ ui_start :: proc() -> bool {
 	ui_state.app = app
 	msg_void_i(app, sel_registerName("setActivationPolicy:"), NSACCESSORY_ACTIVATION_POLICY)
 
-	controller := ui_register_controller()
-	if controller == nil {
+	if !panel_window_init() {
 		return false
 	}
-	ui_state.controller = controller
 
 	status_bar := msg_id0(objc_getClass("NSStatusBar"), sel_registerName("systemStatusBar"))
 	status_item := msg_id_f64(status_bar, sel_registerName("statusItemWithLength:"), NSVARIABLE_STATUS_ITEM_LENGTH)
@@ -81,8 +53,8 @@ ui_start :: proc() -> bool {
 	ui_state.button = button
 	ui_set_status_title("—")
 
-	msg_void_id(button, sel_registerName("setTarget:"), controller)
-	msg_void_sel(button, sel_registerName("setAction:"), sel_registerName("statusClicked:"))
+	msg_void_id(button, sel_registerName("setTarget:"), rawptr(panel_window.controller))
+	msg_void_sel(button, sel_registerName("setAction:"), sel_registerName("togglePanel:"))
 	msg_void_u(
 		button,
 		sel_registerName("sendActionOn:"),
@@ -95,6 +67,19 @@ ui_run :: proc() {
 	if ui_state.app != nil {
 		msg_void0(ui_state.app, sel_registerName("run"))
 	}
+}
+
+ui_status_button_screen_rect :: proc() -> Rect {
+	if ui_state.button == nil {
+		return {}
+	}
+	button_window := msg_id0(ui_state.button, sel_registerName("window"))
+	if button_window == nil {
+		return {}
+	}
+	bounds := msg_rect_0(ui_state.button, sel_registerName("bounds"))
+	in_window := msg_rect_rect_id(ui_state.button, sel_registerName("convertRect:toView:"), bounds, nil)
+	return msg_rect_rect(button_window, sel_registerName("convertRectToScreen:"), in_window)
 }
 
 ui_status_font :: proc() -> Id {
@@ -184,11 +169,14 @@ ui_apply_snapshot :: proc(snapshot: Herdr_Snapshot) {
 	if !ui_snapshot_applied {
 		ui_snapshot_applied = true
 		log_event(app_state.log, "ui_ready", fmt.tprintf(
-			"\"sessions\":%d,\"waiting\":%d,\"total\":%d",
+			"\"sessions\":%d,\"waiting\":%d,\"total\":%d,\"panel\":\"hw_interface\"",
 			snapshot.sessions_running,
 			snapshot.waiting_count,
 			snapshot.total_agents,
 		))
+	}
+	if panel_window.visible {
+		panel_content_changed()
 	}
 	free_all(context.temp_allocator)
 }
