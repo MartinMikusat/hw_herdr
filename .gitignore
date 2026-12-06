@@ -1,0 +1,5 @@
+build/
+*.dSYM/
+.DS_Store
+dist.noindex/
+.dev-logs/
