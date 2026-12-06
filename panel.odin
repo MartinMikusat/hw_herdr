@@ -61,10 +61,10 @@ panel_metrics :: proc() -> Panel_Metrics {
 		labels_height = 20,
 		section_h     = 20,
 		row_single_h  = 22,
-		row_double_h  = 38,
-		detail_line_h = 16,
+		row_double_h  = 30,
+		detail_line_h = 15,
 		detail_btn_h  = 22,
-		row_gap       = 6,
+		row_gap       = 8,
 		pad_x         = 8,
 		pad_y         = 6,
 		btn_h         = 24,
@@ -755,6 +755,49 @@ panel_draw_rows :: proc(
 	}
 }
 
+panel_elide_to_width :: proc(
+	scene: ^hw_interface.Scene,
+	text: string,
+	font_size: f32,
+	weight: hw_interface.Weight,
+	max_width: f32,
+) -> string {
+	if text == "" || max_width <= 8 {
+		return text
+	}
+	measure_size := hw_interface.swiss_font_size(scene.theme, font_size) if hw_interface.is_swiss(scene.theme) else font_size
+	if full_w, ok := hw_interface.label_advance(scene, text, measure_size, weight).?; ok && full_w <= max_width {
+		return text
+	}
+	ellipsis_w := hw_interface.label_advance(scene, "…", measure_size, weight).? or_else (measure_size * 0.6)
+	budget := max(0, max_width - ellipsis_w)
+
+	// Collect UTF-8 rune start byte offsets so binary search cuts on valid boundaries.
+	offsets := make([dynamic]int, 0, len(text), context.temp_allocator)
+	for _, idx in text {
+		append(&offsets, idx)
+	}
+	lo := 0
+	hi := len(offsets)
+	best := 0
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		end_byte := len(text) if mid == len(offsets) else offsets[mid]
+		w := hw_interface.label_advance(scene, text[:end_byte], measure_size, weight).? or_else (f32(mid) * measure_size * 0.6)
+		if w <= budget {
+			best = end_byte
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	trimmed := strings.trim_right_space(text[:best])
+	if trimmed == "" {
+		return "…"
+	}
+	return strings.concatenate({trimmed, "…"}, context.temp_allocator)
+}
+
 panel_draw_entry_row :: proc(
 	scene: ^hw_interface.Scene,
 	row_rect: hw_interface.Rect,
@@ -780,8 +823,9 @@ panel_draw_entry_row :: proc(
 	_, _ = hw_interface.button_face(scene, row_id, head_rect, entry_location(entry), fill, stationary = true, clamp_swiss_width = false, toolbar = true)
 	hw_interface.rounded_rect(scene, head_rect, fill)
 
-	line1_h := m.row_single_h if entry.kind == .Shell else f32(20)
-	line1_inner := hw_interface.Rect{head_rect.x + 8, head_rect.y + 1, max(1, head_rect.w - 16), line1_h}
+	line1_y := head_rect.y if entry.kind == .Shell else head_rect.y + 2
+	line1_h := m.row_single_h if entry.kind == .Shell else f32(14)
+	line1_inner := hw_interface.Rect{head_rect.x + 8, line1_y, max(1, head_rect.w - 16), line1_h}
 	cols := panel_compute_columns(line1_inner, m)
 
 	hw_interface.label(scene, cols.state, status_lbl, m.font_label, badge_color, .Bold, .Left, tracking = 0.06)
@@ -808,7 +852,8 @@ panel_draw_entry_row :: proc(
 	}
 	title_weight := hw_interface.Weight.Bold if entry.kind != .Shell else .Regular
 	title_color := t.ink if entry.kind != .Shell else t.muted
-	hw_interface.label(scene, cols.name, title_str, m.font_size, title_color, title_weight, .Left)
+	title_fitted := panel_elide_to_width(scene, title_str, m.font_size, title_weight, cols.name.w - 2)
+	hw_interface.label(scene, cols.name, title_fitted, m.font_size, title_color, title_weight, .Left)
 
 	time_str := ""
 	switch entry.kind {
@@ -833,13 +878,14 @@ panel_draw_entry_row :: proc(
 		hw_interface.label(scene, cols.pid, fmt.tprintf("%d", target_pid), m.font_size, t.muted, .Mono, .Right)
 	}
 
-	// Second compact line for Agents and Running Processes: OSC 7501 status message or cwd/command.
+	// Second compact line for Agents and Running Processes: OSC 7501 status message or cwd/command,
+	// strictly constrained to cols.name.w so it never overlaps the TIME column.
 	if entry.kind != .Shell {
-		sub_rect := hw_interface.Rect{cols.name.x, head_rect.y + 19, max(40, head_rect.x + head_rect.w - cols.name.x - 8), 16}
+		sub_rect := hw_interface.Rect{cols.name.x, head_rect.y + 15, cols.name.w, 12}
 		sub_text := ""
 		sub_weight := hw_interface.Weight.Regular
 		if entry.kind == .Agent && entry.message != "" {
-			sub_text = truncate_runes(entry.message, 84)
+			sub_text = collapse_whitespace(entry.message)
 		} else {
 			b := strings.builder_make(context.temp_allocator)
 			if entry.cwd != "" {
@@ -847,13 +893,14 @@ panel_draw_entry_row :: proc(
 			}
 			if entry.fg_command != "" {
 				if strings.builder_len(b) > 0 do strings.write_string(&b, "  ·  ")
-				strings.write_string(&b, truncate_runes(entry.fg_command, 48))
+				strings.write_string(&b, collapse_whitespace(entry.fg_command))
 			}
 			sub_text = strings.to_string(b)
 			sub_weight = .Mono
 		}
 		if sub_text != "" {
-			hw_interface.label(scene, sub_rect, sub_text, m.font_sub, t.muted, sub_weight, .Left)
+			sub_fitted := panel_elide_to_width(scene, sub_text, m.font_sub, sub_weight, sub_rect.w - 2)
+			hw_interface.label(scene, sub_rect, sub_fitted, m.font_sub, t.muted, sub_weight, .Left)
 		}
 	}
 
