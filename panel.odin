@@ -836,26 +836,26 @@ panel_draw_section_header :: proc(scene: ^hw_interface.Scene, rect: hw_interface
 	hw_interface.label(scene, inner, hw_interface.swiss_upper_string(scene, title), m.font_label, t.muted, .Bold, .Left, tracking = 0.09)
 }
 
-panel_status_style :: proc(entry: Herdr_Terminal_Entry, t: hw_interface.Theme) -> (label: string, badge_color: hw_interface.Color, row_fill: hw_interface.Color, bar_color: hw_interface.Color, has_bar: bool) {
+panel_status_style :: proc(entry: Herdr_Terminal_Entry, t: hw_interface.Theme) -> (label: string, highlight_color: hw_interface.Color, row_fill: hw_interface.Color, highlighted: bool) {
 	if entry.kind == .Process {
-		return "PROC", t.muted, t.paper, {}, false
+		return "PROC", t.muted, t.paper, false
 	}
 	if entry.kind == .Shell {
-		return "SHELL", t.muted, t.canvas, {}, false
+		return "SHELL", t.muted, t.canvas, false
 	}
 	switch entry.status {
 	case "blocked":
-		return "BLOCKED", t.accent, t.track, t.accent, true
+		return "BLOCKED", t.accent, t.track, true
 	case "error":
-		return "ERROR", t.accent, t.track, t.accent, true
+		return "ERROR", t.accent, t.track, true
 	case "done":
-		return "DONE", t.orange, t.track, t.orange, true
+		return "DONE", t.orange, t.track, true
 	case "idle":
-		return "IDLE", t.orange, t.track, t.orange, true
+		return "IDLE", t.orange, t.track, true
 	case "working":
-		return "WORKING", t.ink, t.paper, {}, false
+		return "WORKING", t.ink, t.paper, false
 	case:
-		return strings.to_upper(entry.status, context.temp_allocator), t.muted, t.paper, {}, false
+		return strings.to_upper(entry.status, context.temp_allocator), t.muted, t.paper, false
 	}
 }
 
@@ -993,7 +993,7 @@ panel_draw_entry_row :: proc(
 	base_h := m.row_single_h if entry.kind == .Shell else m.row_double_h
 	head_rect := hw_interface.Rect{row_rect.x, row_rect.y, row_rect.w, base_h}
 
-	status_lbl, badge_color, row_fill, bar_color, has_bar := panel_status_style(entry, t)
+	status_lbl, highlight_color, row_fill, highlighted := panel_status_style(entry, t)
 	row_id := hw_interface.Id(u64(Panel_Control_Id.Row_Base) + u64(entry_idx))
 
 	// Register invisible clickable control over the row header so clicking toggles the detail drawer.
@@ -1033,7 +1033,7 @@ panel_draw_entry_row :: proc(
 		suffix = fmt.tprintf("  ·  %s  ·  %s", shell, shorten_home(entry.cwd))
 	}
 	title_weight := hw_interface.Weight.Bold if entry.kind != .Shell else .Regular
-	space_color := badge_color if has_bar else (t.ink if entry.kind != .Shell else t.muted)
+	space_color := highlight_color if highlighted else (t.ink if entry.kind != .Shell else t.muted)
 	suffix_color := t.ink if entry.kind != .Shell else t.muted
 
 	loc_fitted := panel_elide_to_width(scene, loc, m.font_size, title_weight, cols.name.w - 2)
@@ -1101,12 +1101,6 @@ panel_draw_entry_row :: proc(
 	if selected {
 		drawer := hw_interface.Rect{row_rect.x, head_rect.y + head_rect.h, row_rect.w, row_rect.h - head_rect.h}
 		panel_draw_detail_drawer(scene, drawer, entry, now_unix, m)
-	}
-
-	if has_bar {
-		hw_interface.rounded_rect(scene, {row_rect.x, row_rect.y, 3, row_rect.h}, bar_color)
-	} else if selected {
-		hw_interface.rounded_rect(scene, {row_rect.x, row_rect.y, 2, row_rect.h}, t.muted)
 	}
 
 	hw_interface.swiss_rule_hairline(
