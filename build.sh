@@ -34,7 +34,7 @@ esac
 
 # shellcheck disable=SC2086
 hw-odin build "$ROOT" $FLAGS \
-  $(odin_collection_flags hw_interface ui_framework native_update devlog) \
+  $(odin_collection_flags hw_interface native_update devlog) \
   -extra-linker-flags:"-framework AppKit -framework Foundation -framework ServiceManagement -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics" \
   -out:"$BUILD/hw_herdr"
 echo "[hw_herdr] built $BUILD/hw_herdr ($MODE)"

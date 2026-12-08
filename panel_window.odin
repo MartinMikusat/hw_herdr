@@ -12,7 +12,6 @@ import MTL "vendor:darwin/Metal"
 import QC "vendor:darwin/QuartzCore"
 import devlog "devlog:."
 import "hw_interface:."
-import macos "ui_framework:macos"
 
 PANEL_WINDOW_LEVEL_FLOATING :: 3
 PANEL_WINDOW_LEVEL_STATUS :: 25
@@ -31,7 +30,7 @@ Panel_Window :: struct {
 	window:                ^AK.Panel,
 	view:                  ^AK.View,
 	controller:            ^NS.Object,
-	display_link:          macos.Display_Link,
+	display_link:          hw_interface.Display_Link,
 	visible:               bool,
 	last_time:             f64,
 	has_time:              bool,
@@ -53,7 +52,7 @@ panel_add_method :: proc(class: objc.Class, name: cstring, imp: rawptr, types: c
 }
 
 panel_now_s :: proc() -> f64 {
-	ts := macos.display_link_timestamp(&panel_window.display_link)
+	ts := hw_interface.display_link_timestamp(&panel_window.display_link)
 	if ts > 0 {
 		return ts
 	}
@@ -205,11 +204,11 @@ panel_window_init :: proc() -> bool {
 	}
 	window->setDelegate((^AK.WindowDelegate)(delegate))
 
-	if !macos.display_link_start(&panel_window.display_link, rawptr(view), rawptr(controller), "panelFrame:") {
+	if !hw_interface.display_link_start(&panel_window.display_link, rawptr(view), rawptr(controller), "panelFrame:") {
 		fmt.eprintln("[hw_herdr] display link did not start")
 		return false
 	}
-	macos.display_link_set_paused(&panel_window.display_link, true)
+	hw_interface.display_link_set_paused(&panel_window.display_link, true)
 	return true
 }
 
@@ -330,7 +329,7 @@ panel_window_hide :: proc() {
 	panel_window.dragging_window = false
 	panel_window.has_time = false
 	panel_window.visible = false
-	macos.display_link_set_paused(&panel_window.display_link, true)
+	hw_interface.display_link_set_paused(&panel_window.display_link, true)
 	msg_void_id(panel_window.window, sel_registerName("orderOut:"), nil)
 	if settings.open {
 		settings_close()
@@ -341,7 +340,7 @@ panel_window_wake_display_link :: proc() {
 	if !panel_window.visible {
 		return
 	}
-	macos.display_link_set_paused(&panel_window.display_link, false)
+	hw_interface.display_link_set_paused(&panel_window.display_link, false)
 }
 
 panel_window_begin_scrolling :: proc() {
@@ -356,7 +355,7 @@ panel_tick :: proc(timestamp: f64) {
 	panel_draw()
 
 	if !hw_interface.animations_active(&panel.scene) && timestamp >= panel_window.scroll_until {
-		macos.display_link_set_paused(&panel_window.display_link, true)
+		hw_interface.display_link_set_paused(&panel_window.display_link, true)
 	}
 }
 
