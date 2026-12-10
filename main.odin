@@ -20,7 +20,7 @@ app_state: App_State
 main :: proc() {
 	devlog_cfg := devlog.DEFAULT_CONFIG
 	devlog_cfg.profile = devlog.profile_from_env()
-	if dir := devlog.default_directory("hw_herdr", "app"); dir != "" {
+	if dir := devlog.default_directory("hw_herdr", "app", context.temp_allocator); dir != "" {
 		if devlog.global_start(dir, devlog_cfg) {
 			context.assertion_failure_proc = devlog.fatal_hook()
 			defer devlog.global_destroy()
