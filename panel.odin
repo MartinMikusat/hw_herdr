@@ -599,9 +599,10 @@ panel_button :: proc(
 	font_size: f32,
 	disabled := false,
 	accent_bar := false,
+	loc := #caller_location,
 ) {
 	t := scene.theme
-	if face, ok := hw_interface.button_face(scene, id, bounds, title, fill, disabled = disabled); ok {
+	if face, ok := hw_interface.button_face(scene, id, bounds, title, fill, disabled = disabled, loc = loc); ok {
 		ink := t.disabled_ink if disabled else hw_interface.swiss_ink_for_fill(t, fill)
 		caption := hw_interface.Rect{face.x + 4, face.y, max(1, face.w - 8), face.h}
 		hw_interface.label(scene, caption, title, font_size, ink, hw_interface.control_label_weight(t), .Center, fit = true)
@@ -645,12 +646,18 @@ panel_compose_scene :: proc(
 	hw_interface.panel(scene, card, t.canvas, raised = false)
 
 	if settings.open {
-		panel_draw_settings_view(scene, card, m)
+		{
+			hw_interface.dev_scope(scene, "settings", "Settings")
+			panel_draw_settings_view(scene, card, m)
+		}
 		_ = hw_interface.end_frame(scene)
 		return
 	}
 
-	panel_draw_header_bar(scene, card, snapshot_summary_text(snapshot), snapshot, show_controls = true, m = m)
+	{
+		hw_interface.dev_scope(scene, "header", "Header")
+		panel_draw_header_bar(scene, card, snapshot_summary_text(snapshot), snapshot, show_controls = true, m = m)
+	}
 
 	labels_y := card.y + m.header_height + 4
 	list_bounds := hw_interface.Rect{
@@ -664,28 +671,34 @@ panel_compose_scene :: proc(
 	hw_interface.scroll_area_layout(scene, &panel.scroll, list_bounds, {0, content_height}, scrollbars = .Auto)
 
 	// Column labels strip matching hw_activity_monitor.
-	labels_strip := hw_interface.Rect{panel.scroll.viewport.x, labels_y, panel.scroll.viewport.w, m.labels_height}
-	hw_interface.rounded_rect(scene, labels_strip, t.track)
-	hw_interface.swiss_rule_hairline(scene, labels_strip.x, labels_strip.y + labels_strip.h - 1, labels_strip.w, panel_rule_color(t))
-	inner_labels := hw_interface.Rect{labels_strip.x + 8, labels_strip.y, max(1, labels_strip.w - 16), labels_strip.h}
-	cols := panel_compute_columns(inner_labels, m)
-	hw_interface.label(scene, cols.state, hw_interface.swiss_upper_string(scene, "State"), m.font_label, t.muted, .Bold, .Left, tracking = 0.09)
-	hw_interface.label(scene, cols.name, hw_interface.swiss_upper_string(scene, "Workspace / Process"), m.font_label, t.muted, .Bold, .Left, tracking = 0.09)
-	hw_interface.label(scene, cols.time, hw_interface.swiss_upper_string(scene, "Time"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
-	hw_interface.label(scene, cols.mem, hw_interface.swiss_upper_string(scene, "Memory"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
-	hw_interface.label(scene, cols.cpu, hw_interface.swiss_upper_string(scene, "CPU"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
-	hw_interface.label(scene, cols.pid, hw_interface.swiss_upper_string(scene, "PID"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
-
-	scroll_appearance := hw_interface.Scroll_Area_Appearance{
-		scrollbar = {
-			draw_track = panel_draw_scrollbar_track,
-			draw_thumb = panel_draw_scrollbar_thumb,
-		},
+	{
+		hw_interface.dev_scope(scene, "column-labels", "Column Labels")
+		labels_strip := hw_interface.Rect{panel.scroll.viewport.x, labels_y, panel.scroll.viewport.w, m.labels_height}
+		hw_interface.rounded_rect(scene, labels_strip, t.track)
+		hw_interface.swiss_rule_hairline(scene, labels_strip.x, labels_strip.y + labels_strip.h - 1, labels_strip.w, panel_rule_color(t))
+		inner_labels := hw_interface.Rect{labels_strip.x + 8, labels_strip.y, max(1, labels_strip.w - 16), labels_strip.h}
+		cols := panel_compute_columns(inner_labels, m)
+		hw_interface.label(scene, cols.state, hw_interface.swiss_upper_string(scene, "State"), m.font_label, t.muted, .Bold, .Left, tracking = 0.09)
+		hw_interface.label(scene, cols.name, hw_interface.swiss_upper_string(scene, "Workspace / Process"), m.font_label, t.muted, .Bold, .Left, tracking = 0.09)
+		hw_interface.label(scene, cols.time, hw_interface.swiss_upper_string(scene, "Time"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
+		hw_interface.label(scene, cols.mem, hw_interface.swiss_upper_string(scene, "Memory"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
+		hw_interface.label(scene, cols.cpu, hw_interface.swiss_upper_string(scene, "CPU"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
+		hw_interface.label(scene, cols.pid, hw_interface.swiss_upper_string(scene, "PID"), m.font_label, t.muted, .Bold, .Right, tracking = 0.09)
 	}
-	hw_interface.scroll_area_surface(scene, &panel.scroll, LIST_SCROLL_IDS, "Herdr processes", now_s = now_s, appearance = scroll_appearance)
-	hw_interface.begin_clip(scene, panel.scroll.viewport)
-	panel_draw_rows(scene, panel.scroll.viewport, panel.scroll.offset.y, snapshot, now_unix, m)
-	hw_interface.end_clip(scene)
+
+	{
+		hw_interface.dev_scope(scene, "rows", "Rows")
+		scroll_appearance := hw_interface.Scroll_Area_Appearance{
+			scrollbar = {
+				draw_track = panel_draw_scrollbar_track,
+				draw_thumb = panel_draw_scrollbar_thumb,
+			},
+		}
+		hw_interface.scroll_area_surface(scene, &panel.scroll, LIST_SCROLL_IDS, "Herdr processes", now_s = now_s, appearance = scroll_appearance)
+		hw_interface.begin_clip(scene, panel.scroll.viewport)
+		panel_draw_rows(scene, panel.scroll.viewport, panel.scroll.offset.y, snapshot, now_unix, m)
+		hw_interface.end_clip(scene)
+	}
 
 	_ = hw_interface.end_frame(scene)
 }
@@ -1100,7 +1113,10 @@ panel_draw_entry_row :: proc(
 
 	if selected {
 		drawer := hw_interface.Rect{row_rect.x, head_rect.y + head_rect.h, row_rect.w, row_rect.h - head_rect.h}
-		panel_draw_detail_drawer(scene, drawer, entry, now_unix, m)
+		{
+			hw_interface.dev_scope(scene, "detail-drawer", "Detail Drawer")
+			panel_draw_detail_drawer(scene, drawer, entry, now_unix, m)
+		}
 	}
 
 	hw_interface.swiss_rule_hairline(

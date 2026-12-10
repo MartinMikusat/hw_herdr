@@ -3,7 +3,15 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$ROOT/../odin_libraries/scripts/odin-collections.sh"
-UI_METAL=$(odin_collection_file hw_interface ui.metal)
+if [ -n "${HW_INTERFACE_DIR:-}" ]; then
+  UI_METAL="$HW_INTERFACE_DIR/ui.metal"
+  IFACE_FLAG="-collection:hw_interface=$HW_INTERFACE_DIR"
+else
+  UI_METAL=$(odin_collection_file hw_interface ui.metal)
+  IFACE_FLAG=$(odin_collection_flag hw_interface)
+fi
+UPDATE_FLAG=$(odin_collection_flag native_update)
+DEVLOG_FLAG=$(odin_collection_flag devlog)
 BUILD="$ROOT/build"
 mkdir -p "$BUILD"
 # Embed the precompiled hw_interface shader library (shaders.odin).
@@ -15,7 +23,13 @@ fi
 cd "$BUILD"
 
 MODE=${1:-release}
+OUT_BIN="$BUILD/hw_herdr"
 case "$MODE" in
+  headless)
+    # Fast lean binary for headless ID-based captures (no DWARF, no bundle, no codesign).
+    FLAGS="-o:none"
+    OUT_BIN="$BUILD/hw_herdr-headless"
+    ;;
   debug)
     FLAGS="-debug -o:none"
     ;;
@@ -27,17 +41,17 @@ case "$MODE" in
     fi
     ;;
   *)
-    echo "usage: ./build.sh [debug|release]" >&2
+    echo "usage: ./build.sh [headless|debug|release]" >&2
     exit 2
     ;;
 esac
 
 # shellcheck disable=SC2086
 hw-odin build "$ROOT" $FLAGS \
-  $(odin_collection_flags hw_interface native_update devlog) \
+  $IFACE_FLAG $UPDATE_FLAG $DEVLOG_FLAG \
   -extra-linker-flags:"-framework AppKit -framework Foundation -framework ServiceManagement -framework Metal -framework QuartzCore -framework CoreText -framework CoreGraphics" \
-  -out:"$BUILD/hw_herdr"
-echo "[hw_herdr] built $BUILD/hw_herdr ($MODE)"
+  -out:"$OUT_BIN"
+echo "[hw_herdr] built $OUT_BIN ($MODE)"
 if [ "$MODE" = "release" ]; then
   # The release tool signs, notarizes and packages this bundle.
   rm -rf "$BUILD/hw_herdr-release.app"

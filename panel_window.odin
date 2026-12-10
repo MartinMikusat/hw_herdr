@@ -19,6 +19,7 @@ PANEL_ANCHOR_GAP :: f64(6)
 PANEL_SCREEN_MARGIN :: f64(8)
 PANEL_SCROLL_SETTLE_SECONDS :: f64(0.35)
 NSEVENT_KEY_ESCAPE :: u16(53)
+NSEVENT_KEY_E :: u16(14)
 
 panel_ns :: proc(x, y, width, height: f64) -> NS.Rect {
 	return {{NS.Float(x), NS.Float(y)}, {NS.Float(width), NS.Float(height)}}
@@ -498,7 +499,13 @@ panel_key_callback :: proc "c" (self: NS.id, cmd: NS.SEL, event: ^AK.Event) {
 	}
 	modifiers := event->modifierFlags()
 	key_code := event->keyCode()
-	if key_code == NSEVENT_KEY_ESCAPE {
+	if key_code == NSEVENT_KEY_E && (.Command in modifiers) && (.Shift in modifiers) {
+		hw_interface.dev_set_export_path(&panel.scene, ".dev-edits.json")
+		_ = hw_interface.dev_toggle(&panel.scene)
+		panel_mark_dirty()
+		return
+	}
+	if key_code == NSEVENT_KEY_ESCAPE && !panel.scene.dev.active {
 		if !panel_docked {
 			panel_window_hide()
 		}

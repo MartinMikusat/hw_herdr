@@ -33,6 +33,15 @@ main :: proc() {
 	offscreen_expand := false
 	offscreen_settings := false
 	config_path_override := ""
+	list_ids := false
+	capture_spec := ""
+	capture_out := ""
+	capture_view := "popover"
+	capture_theme := "dark"
+	capture_pad: f32 = 8
+	capture_scale: f32 = 2
+	capture_apply_edits := ""
+	capture_dev_overlay := ""
 	for argument in os.args[1:] {
 		switch {
 		case argument == "--once":
@@ -40,6 +49,30 @@ main :: proc() {
 		case argument == "--version":
 			fmt.printf("hw_herdr %s\n", VERSION)
 			return
+		case argument == "--list-ids":
+			list_ids = true
+		case strings.has_prefix(argument, "--capture="):
+			capture_spec = argument[len("--capture="):]
+		case strings.has_prefix(argument, "--out="):
+			capture_out = argument[len("--out="):]
+		case strings.has_prefix(argument, "--capture-out="):
+			capture_out = argument[len("--capture-out="):]
+		case strings.has_prefix(argument, "--view="):
+			capture_view = argument[len("--view="):]
+		case strings.has_prefix(argument, "--theme="):
+			capture_theme = argument[len("--theme="):]
+		case strings.has_prefix(argument, "--pad="):
+			if v, ok := parse_f32_arg(argument[len("--pad="):]); ok {
+				capture_pad = v
+			}
+		case strings.has_prefix(argument, "--scale="):
+			if v, ok := parse_f32_arg(argument[len("--scale="):]); ok {
+				capture_scale = v
+			}
+		case strings.has_prefix(argument, "--apply-edits="):
+			capture_apply_edits = argument[len("--apply-edits="):]
+		case strings.has_prefix(argument, "--dev-overlay="):
+			capture_dev_overlay = argument[len("--dev-overlay="):]
 		case strings.has_prefix(argument, "--offscreen="):
 			offscreen_path = argument[len("--offscreen="):]
 		case argument == "--light":
@@ -53,9 +86,23 @@ main :: proc() {
 		case strings.has_prefix(argument, "--config="):
 			config_path_override = argument[len("--config="):]
 		case:
-			fmt.eprintln("usage: hw_herdr [--once] [--version] [--config=PATH] [--offscreen=PATH [--light|--dark] [--expand] [--settings]]")
+			fmt.eprintln("usage: hw_herdr [--once] [--version] [--config=PATH] [--offscreen=PATH [--light|--dark] [--expand] [--settings]] [--list-ids] [--capture=all|ID,...] [--out=DIR] [--view=popover|expanded|settings] [--theme=light|dark] [--pad=PT] [--scale=N] [--apply-edits=FILE] [--dev-overlay=ID]")
 			os.exit(2)
 		}
+	}
+
+	if list_ids {
+		if !run_dev_list_ids(capture_view, capture_theme == "dark") {
+			os.exit(1)
+		}
+		return
+	}
+
+	if capture_spec != "" {
+		if !run_dev_capture(capture_spec, capture_out, capture_view, capture_theme == "dark", capture_pad, capture_scale, capture_apply_edits, capture_dev_overlay) {
+			os.exit(1)
+		}
+		return
 	}
 
 	config := config_defaults()

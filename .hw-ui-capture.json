@@ -1,0 +1,7 @@
+{
+  "build_cmd": ["./build.sh", "headless"],
+  "binary": "build/hw_herdr-headless",
+  "dev_edits_path": ".dev-edits.json",
+  "watch_dirs": ["."],
+  "env": {}
+}
